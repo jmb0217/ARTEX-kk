@@ -3,18 +3,30 @@ import * as React from "react";
 
 import Link from "next/link";
 
-import { ArrowUpRightIcon, ChevronLeftIcon, ChevronRightIcon, SearchIcon } from "lucide-react";
+import { ArrowUpRightIcon, ChevronLeftIcon, ChevronRightIcon, ListChecksIcon, SearchIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { toast } from "sonner";
 
 import { FindingRetestPanel } from "@/components/finding-retest-panel";
 import { StatusBadge } from "@/components/status-badge";
 import { Alert, AlertDescription } from "@/components/ui/alert";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Spinner } from "@/components/ui/spinner";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { type UITranslate, useUITranslation } from "@/i18n/use-ui-translation";
 import { api } from "@/lib/api";
@@ -22,6 +34,11 @@ import { SEVERITY_FILTER_OPTIONS } from "@/lib/status";
 import type { Finding, FindingsPage, Severity } from "@/lib/types";
 
 const PAGE_SIZE = 20;
+
+// Batch retest concurrency: enough to hide request latency, low enough not to
+// stampede the retester agent or the LLM provider behind it.
+const BATCH_CONCURRENCY = 3;
+const BATCH_PAGE_SIZE = 100;
 
 function findingLabel(finding: Finding, ui: UITranslate) {
   return finding.name?.trim() || finding.vulnclass.trim() || ui("screen.54b89f90127458");
@@ -41,6 +58,15 @@ export function RetestsTab({ taskId }: { taskId: string }) {
   const [selectedId, setSelectedId] = React.useState("");
   const [error, setError] = React.useState("");
   const [refreshVersion, setRefreshVersion] = React.useState(0);
+  const [batchCounting, setBatchCounting] = React.useState(false);
+  const [batchConfirm, setBatchConfirm] = React.useState<{ ids: string[]; skipped: number } | null>(null);
+  const [batchRun, setBatchRun] = React.useState<{
+    done: number;
+    total: number;
+    started: number;
+    skipped: number;
+    failed: number;
+  } | null>(null);
   const refresh = React.useCallback(() => setRefreshVersion((version) => version + 1), []);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: Filter changes restart pagination.
@@ -92,6 +118,88 @@ export function RetestsTab({ taskId }: { taskId: string }) {
   const findings = loaded ? data.items : [];
   const selected = findings.find((finding) => finding.id === selectedId);
   const hasFilters = severity !== "all" || !!query;
+  let batchLabel = ui("retestBatch.button");
+  if (batchRun) batchLabel = ui("retestBatch.progress", { done: batchRun.done, total: batchRun.total });
+  else if (batchCounting) batchLabel = ui("retestBatch.counting");
+
+  // Every persisted, non-inherited finding under the current filters, across all
+  // pages, excluding ones that already have a retest in flight.
+  const collectBatchTargets = React.useCallback(async (): Promise<{ ids: string[]; skipped: number }> => {
+    const ids: string[] = [];
+    for (let batchPage = 1; ; batchPage += 1) {
+      const result = await api.findingsPage({
+        task: taskId,
+        page: batchPage,
+        pageSize: BATCH_PAGE_SIZE,
+        severity: severity === "all" ? undefined : severity,
+        query: query || undefined,
+        sort: "severity",
+      });
+      for (const finding of result.items) {
+        if (finding.finding_id && !finding.inherited) ids.push(finding.finding_id);
+      }
+      if (batchPage * BATCH_PAGE_SIZE >= result.total || result.items.length === 0) break;
+    }
+    const active = await api.activeFindingRetests().catch(() => []);
+    const activeIds = new Set(active.map((retest) => String(retest.finding_id)));
+    const fresh = ids.filter((id) => !activeIds.has(id));
+    return { ids: fresh, skipped: ids.length - fresh.length };
+  }, [taskId, severity, query]);
+
+  const runBatch = React.useCallback(
+    async (ids: string[]) => {
+      const state = { done: 0, total: ids.length, started: 0, skipped: 0, failed: 0 };
+      setBatchRun({ ...state });
+      let cursor = 0;
+      const worker = async () => {
+        while (cursor < ids.length) {
+          const id = ids[cursor];
+          cursor += 1;
+          try {
+            const result = await api.startFindingRetest(id, "");
+            if (result.created) state.started += 1;
+            else state.skipped += 1;
+          } catch {
+            state.failed += 1;
+          }
+          state.done += 1;
+          setBatchRun({ ...state });
+        }
+      };
+      await Promise.all(Array.from({ length: Math.min(BATCH_CONCURRENCY, ids.length) }, () => worker()));
+      setBatchRun(null);
+      refresh();
+      if (state.failed > 0 && state.started === 0) {
+        toast.error(ui("retestBatch.failed", { v0: state.failed }));
+      } else {
+        toast.success(
+          ui("retestBatch.completed", {
+            started: state.started,
+            skipped: state.skipped,
+            failed: state.failed,
+          }),
+        );
+      }
+    },
+    [refresh, ui],
+  );
+
+  const startBatch = React.useCallback(async () => {
+    if (batchCounting || batchRun) return;
+    setBatchCounting(true);
+    try {
+      const { ids, skipped } = await collectBatchTargets();
+      if (ids.length === 0) {
+        toast.info(ui("retestBatch.nothingEligible"));
+        return;
+      }
+      setBatchConfirm({ ids, skipped });
+    } catch (e) {
+      toast.error(ui("retestBatch.prepareFailed", { v0: (e as Error).message }));
+    } finally {
+      setBatchCounting(false);
+    }
+  }, [batchCounting, batchRun, collectBatchTargets, ui]);
 
   return (
     <div className="flex flex-col gap-4">
@@ -139,6 +247,20 @@ export function RetestsTab({ taskId }: { taskId: string }) {
             {ui("screen.44ce7ae909bbb2")}
           </Button>
         </form>
+        <Button
+          variant="outline"
+          size="sm"
+          className="ml-auto"
+          disabled={!loaded || !!error || batchCounting || !!batchRun}
+          onClick={() => void startBatch()}
+        >
+          {batchCounting || batchRun ? (
+            <Spinner data-icon="inline-start" aria-hidden="true" />
+          ) : (
+            <ListChecksIcon data-icon="inline-start" aria-hidden="true" />
+          )}
+          {batchLabel}
+        </Button>
       </div>
       {error ? (
         <Alert variant="destructive">
@@ -241,6 +363,31 @@ export function RetestsTab({ taskId }: { taskId: string }) {
           </div>
         ) : null}
       </div>
+      <AlertDialog open={batchConfirm !== null} onOpenChange={(open) => !open && setBatchConfirm(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{ui("retestBatch.dialogTitle")}</AlertDialogTitle>
+            <AlertDialogDescription>
+              {ui("retestBatch.dialogDescription", { count: batchConfirm?.ids.length ?? 0 })}
+              {batchConfirm && batchConfirm.skipped > 0 ? (
+                <span className="mt-1 block">{ui("retestBatch.dialogSkipped", { count: batchConfirm.skipped })}</span>
+              ) : null}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>{ui("screen.2cd0f3be8738a8")}</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={() => {
+                const ids = batchConfirm?.ids ?? [];
+                setBatchConfirm(null);
+                if (ids.length > 0) void runBatch(ids);
+              }}
+            >
+              {ui("retestBatch.confirm")}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }

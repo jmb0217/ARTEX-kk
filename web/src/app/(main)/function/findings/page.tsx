@@ -60,6 +60,7 @@ import type {
 import { cn } from "@/lib/utils";
 
 import { AssetTree, assetPathOf } from "./_components/asset-tree";
+import { FindingTaskFilter } from "./_components/finding-task-filter";
 import {
   FINDING_STATUSES,
   type FindingEdit,
@@ -1111,32 +1112,7 @@ export default function FindingsPage() {
             </SelectContent>
           </Select>
 
-          <Select value={task} onValueChange={setTask}>
-            <SelectTrigger size="sm" className="w-48 shrink-0">
-              <SelectValue placeholder={ui("screen.5253040db8643c")} />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">{ui("screen.6ff947356394e3")}</SelectItem>
-              <SelectItem value={UNASSIGNED_TASK}>{ui("screen.dde6973aeb2ebd")}</SelectItem>
-              {(stats.tasks ?? []).map((t) => {
-                const id = String(t.id);
-                const label = t.name || t.description || ui("screen.7745921f06386f", { v0: id });
-                return (
-                  <SelectItem key={id} value={id}>
-                    <span className="flex w-full items-center gap-2">
-                      <span className="max-w-[14rem] truncate" title={label}>
-                        {label}
-                      </span>
-                      <span className="inline-flex items-center gap-1 text-muted-foreground tabular-nums">
-                        <BugIcon className="size-3.5" aria-hidden="true" />
-                        {t.count}
-                      </span>
-                    </span>
-                  </SelectItem>
-                );
-              })}
-            </SelectContent>
-          </Select>
+          <FindingTaskFilter tasks={stats.tasks ?? []} value={task} onValueChange={setTask} />
 
           <FindingDateFilter value={dateRange} onChange={setDateRange} />
 

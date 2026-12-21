@@ -1,4 +1,26 @@
 export const findingMessages = {
+  "findingTaskFilter.searchPlaceholder": ["搜索任务…", "Search tasks…"],
+  "findingTaskFilter.noMatches": ["无匹配任务", "No matching tasks"],
+  "retestBatch.button": ["一键复测", "Retest all"],
+  "retestBatch.counting": ["正在统计…", "Counting…"],
+  "retestBatch.dialogTitle": ["一键复测", "Batch retest"],
+  "retestBatch.dialogDescription": [
+    "将为当前筛选下的 {{count}} 个漏洞启动复测，可在本页实时查看进度。",
+    "Will start retests for {{count}} findings under the current filters. Track progress in this tab.",
+  ],
+  "retestBatch.dialogSkipped": [
+    "另有 {{count}} 个漏洞已在复测中，将自动跳过。",
+    "{{count}} findings are already retesting and will be skipped.",
+  ],
+  "retestBatch.confirm": ["开始复测", "Start retests"],
+  "retestBatch.progress": ["复测中 {{done}}/{{total}}", "Retesting {{done}}/{{total}}"],
+  "retestBatch.completed": [
+    "一键复测完成：启动 {{started}}，跳过 {{skipped}}，失败 {{failed}}",
+    "Batch retest finished: {{started}} started, {{skipped}} skipped, {{failed}} failed",
+  ],
+  "retestBatch.failed": ["一键复测失败：{{v0}} 个漏洞未能启动", "Batch retest failed: could not start {{v0}} retests"],
+  "retestBatch.nothingEligible": ["当前筛选下没有可复测的漏洞", "No eligible findings under the current filters"],
+  "retestBatch.prepareFailed": ["准备一键复测失败：{{v0}}", "Could not prepare batch retest: {{v0}}"],
   "findingDetail.remark": ["备注", "Notes"],
   "findingDetail.addRemark": ["添加备注", "Add notes"],
   "findingDetail.editRemark": ["编辑备注", "Edit notes"],
