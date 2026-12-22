@@ -23,10 +23,12 @@ import {
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
+import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
+import { Textarea } from "@/components/ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { type UITranslate, useUITranslation } from "@/i18n/use-ui-translation";
 import { api } from "@/lib/api";
@@ -60,6 +62,7 @@ export function RetestsTab({ taskId }: { taskId: string }) {
   const [refreshVersion, setRefreshVersion] = React.useState(0);
   const [batchCounting, setBatchCounting] = React.useState(false);
   const [batchConfirm, setBatchConfirm] = React.useState<{ ids: string[]; skipped: number } | null>(null);
+  const [batchNotes, setBatchNotes] = React.useState("");
   const [batchRun, setBatchRun] = React.useState<{
     done: number;
     total: number;
@@ -147,7 +150,7 @@ export function RetestsTab({ taskId }: { taskId: string }) {
   }, [taskId, severity, query]);
 
   const runBatch = React.useCallback(
-    async (ids: string[]) => {
+    async (ids: string[], notes: string) => {
       const state = { done: 0, total: ids.length, started: 0, skipped: 0, failed: 0 };
       setBatchRun({ ...state });
       let cursor = 0;
@@ -156,7 +159,7 @@ export function RetestsTab({ taskId }: { taskId: string }) {
           const id = ids[cursor];
           cursor += 1;
           try {
-            const result = await api.startFindingRetest(id, "");
+            const result = await api.startFindingRetest(id, notes);
             if (result.created) state.started += 1;
             else state.skipped += 1;
           } catch {
@@ -194,6 +197,7 @@ export function RetestsTab({ taskId }: { taskId: string }) {
         return;
       }
       setBatchConfirm({ ids, skipped });
+      setBatchNotes("");
     } catch (e) {
       toast.error(ui("retestBatch.prepareFailed", { v0: (e as Error).message }));
     } finally {
@@ -374,13 +378,29 @@ export function RetestsTab({ taskId }: { taskId: string }) {
               ) : null}
             </AlertDialogDescription>
           </AlertDialogHeader>
+          <FieldGroup>
+            <Field>
+              <FieldLabel htmlFor="batch-retest-notes">{ui("screen.a3305e1c352d2b")}</FieldLabel>
+              <Textarea
+                id="batch-retest-notes"
+                value={batchNotes}
+                maxLength={4000}
+                rows={4}
+                onChange={(e) => setBatchNotes(e.target.value)}
+                placeholder={ui("screen.56d766afae8548")}
+              />
+              <FieldDescription>{ui("screen.3bf59b391a3ef5")}</FieldDescription>
+            </Field>
+          </FieldGroup>
           <AlertDialogFooter>
             <AlertDialogCancel>{ui("screen.2cd0f3be8738a8")}</AlertDialogCancel>
             <AlertDialogAction
               onClick={() => {
                 const ids = batchConfirm?.ids ?? [];
+                const notes = batchNotes.trim();
+                setBatchNotes("");
                 setBatchConfirm(null);
-                if (ids.length > 0) void runBatch(ids);
+                if (ids.length > 0) void runBatch(ids, notes);
               }}
             >
               {ui("retestBatch.confirm")}
