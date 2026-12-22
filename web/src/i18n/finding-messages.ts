@@ -12,6 +12,10 @@ export const findingMessages = {
     "另有 {{count}} 个漏洞已在复测中，将自动跳过。",
     "{{count}} findings are already retesting and will be skipped.",
   ],
+  "retestBatch.pendingOnly": [
+    "仅会为处理状态为「待处理」的漏洞发起复测。",
+    "Only findings with status pending will be retested.",
+  ],
   "retestBatch.confirm": ["开始复测", "Start retests"],
   "retestBatch.progress": ["复测中 {{done}}/{{total}}", "Retesting {{done}}/{{total}}"],
   "retestBatch.completed": [

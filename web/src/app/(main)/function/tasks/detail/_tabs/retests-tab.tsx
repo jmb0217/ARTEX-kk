@@ -25,6 +25,7 @@ import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle }
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
 import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
+import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger } from "@/components/ui/select";
 import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
@@ -32,8 +33,8 @@ import { Textarea } from "@/components/ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { type UITranslate, useUITranslation } from "@/i18n/use-ui-translation";
 import { api } from "@/lib/api";
-import { SEVERITY_FILTER_OPTIONS } from "@/lib/status";
-import type { Finding, FindingsPage, Severity } from "@/lib/types";
+import { SEVERITY_FILTER_OPTIONS, statusMeta } from "@/lib/status";
+import type { Finding, FindingStatus, FindingsPage, Severity } from "@/lib/types";
 
 const PAGE_SIZE = 20;
 
@@ -41,6 +42,19 @@ const PAGE_SIZE = 20;
 // stampede the retester agent or the LLM provider behind it.
 const BATCH_CONCURRENCY = 3;
 const BATCH_PAGE_SIZE = 100;
+
+// Same triage statuses as the finding detail page's status select.
+const FINDING_STATUSES: FindingStatus[] = [
+  "pending",
+  "in_progress",
+  "confirmed",
+  "resolved",
+  "fixed",
+  "false_positive",
+  "ignored",
+  "duplicate",
+  "risk_accepted",
+];
 
 function findingLabel(finding: Finding, ui: UITranslate) {
   return finding.name?.trim() || finding.vulnclass.trim() || ui("screen.54b89f90127458");
@@ -125,8 +139,35 @@ export function RetestsTab({ taskId }: { taskId: string }) {
   if (batchRun) batchLabel = ui("retestBatch.progress", { done: batchRun.done, total: batchRun.total });
   else if (batchCounting) batchLabel = ui("retestBatch.counting");
 
+  // Optimistically flip the selected finding's triage status; the 3s poll will
+  // reconcile with the server either way.
+  const updateSelectedStatus = React.useCallback(
+    async (finding: Finding, next: FindingStatus) => {
+      const handle = finding.finding_id;
+      if (!handle || finding.inherited || next === finding.status) return;
+      const patch = (items: Finding[]) => items.map((x) => (x.finding_id === handle ? { ...x, status: next } : x));
+      setData((cur) => (cur && cur.taskId === taskId ? { ...cur, items: patch(cur.items) } : cur));
+      try {
+        const updated = await api.setFindingStatus(handle, next);
+        setData((cur) =>
+          cur && cur.taskId === taskId
+            ? { ...cur, items: cur.items.map((x) => (x.finding_id === handle ? { ...x, status: updated.status } : x)) }
+            : cur,
+        );
+        toast.success(ui("screen.96d69e2bc13dcd", { v0: statusMeta("finding", next, t).label }));
+      } catch (e) {
+        setData((cur) =>
+          cur && cur.taskId === taskId
+            ? { ...cur, items: cur.items.map((x) => (x.finding_id === handle ? { ...x, status: finding.status } : x)) }
+            : cur,
+        );
+        toast.error(ui("screen.4f2e8a8d4cb328") + (e as Error).message);
+      }
+    },
+    [taskId, t, ui],
+  );
   // Every persisted, non-inherited finding under the current filters, across all
-  // pages, excluding ones that already have a retest in flight.
+  // pages. Only pending ones are eligible; skip ones already retesting.
   const collectBatchTargets = React.useCallback(async (): Promise<{ ids: string[]; skipped: number }> => {
     const ids: string[] = [];
     for (let batchPage = 1; ; batchPage += 1) {
@@ -139,7 +180,7 @@ export function RetestsTab({ taskId }: { taskId: string }) {
         sort: "severity",
       });
       for (const finding of result.items) {
-        if (finding.finding_id && !finding.inherited) ids.push(finding.finding_id);
+        if (finding.finding_id && !finding.inherited && finding.status === "pending") ids.push(finding.finding_id);
       }
       if (batchPage * BATCH_PAGE_SIZE >= result.total || result.items.length === 0) break;
     }
@@ -349,6 +390,31 @@ export function RetestsTab({ taskId }: { taskId: string }) {
             <div className="flex flex-col gap-2">
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <h2 className="min-w-0 flex-1 break-words font-medium">{findingLabel(selected, ui)}</h2>
+                {selected.finding_id && !selected.inherited ? (
+                  <Select
+                    value={selected.status}
+                    onValueChange={(v) => void updateSelectedStatus(selected, v as FindingStatus)}
+                  >
+                    <SelectTrigger
+                      size="sm"
+                      className="h-7 w-auto border-none px-1 shadow-none focus-visible:ring-0"
+                      aria-label={ui("screen.d5e74de3449e74")}
+                    >
+                      <StatusBadge domain="finding" value={selected.status} dot />
+                    </SelectTrigger>
+                    <SelectContent position="popper" align="end">
+                      <SelectGroup>
+                        {FINDING_STATUSES.map((st) => (
+                          <SelectItem key={st} value={st}>
+                            {statusMeta("finding", st, t).label}
+                          </SelectItem>
+                        ))}
+                      </SelectGroup>
+                    </SelectContent>
+                  </Select>
+                ) : (
+                  <StatusBadge domain="finding" value={selected.status} dot />
+                )}
                 <Button asChild variant="ghost" size="sm">
                   <Link href={`/function/findings/detail?id=${selected.finding_id || selected.id}`}>
                     {ui("screen.978074e2b1b941")}
@@ -373,6 +439,7 @@ export function RetestsTab({ taskId }: { taskId: string }) {
             <AlertDialogTitle>{ui("retestBatch.dialogTitle")}</AlertDialogTitle>
             <AlertDialogDescription>
               {ui("retestBatch.dialogDescription", { count: batchConfirm?.ids.length ?? 0 })}
+              <span className="mt-1 block">{ui("retestBatch.pendingOnly")}</span>
               {batchConfirm && batchConfirm.skipped > 0 ? (
                 <span className="mt-1 block">{ui("retestBatch.dialogSkipped", { count: batchConfirm.skipped })}</span>
               ) : null}
