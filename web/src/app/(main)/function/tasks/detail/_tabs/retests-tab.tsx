@@ -295,7 +295,6 @@ export function RetestsTab({ taskId }: { taskId: string }) {
         <Button
           variant="outline"
           size="sm"
-          className="ml-auto"
           disabled={!loaded || !!error || batchCounting || !!batchRun}
           onClick={() => void startBatch()}
         >
@@ -389,32 +388,34 @@ export function RetestsTab({ taskId }: { taskId: string }) {
           <div className="flex min-w-0 flex-col gap-4">
             <div className="flex flex-col gap-2">
               <div className="flex flex-wrap items-start justify-between gap-2">
-                <h2 className="min-w-0 flex-1 break-words font-medium">{findingLabel(selected, ui)}</h2>
-                {selected.finding_id && !selected.inherited ? (
-                  <Select
-                    value={selected.status}
-                    onValueChange={(v) => void updateSelectedStatus(selected, v as FindingStatus)}
-                  >
-                    <SelectTrigger
-                      size="sm"
-                      className="h-7 w-auto border-none px-1 shadow-none focus-visible:ring-0"
-                      aria-label={ui("screen.d5e74de3449e74")}
+                <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1">
+                  <h2 className="min-w-0 break-words font-medium">{findingLabel(selected, ui)}</h2>
+                  {selected.finding_id && !selected.inherited ? (
+                    <Select
+                      value={selected.status}
+                      onValueChange={(v) => void updateSelectedStatus(selected, v as FindingStatus)}
                     >
-                      <StatusBadge domain="finding" value={selected.status} dot />
-                    </SelectTrigger>
-                    <SelectContent position="popper" align="end">
-                      <SelectGroup>
-                        {FINDING_STATUSES.map((st) => (
-                          <SelectItem key={st} value={st}>
-                            {statusMeta("finding", st, t).label}
-                          </SelectItem>
-                        ))}
-                      </SelectGroup>
-                    </SelectContent>
-                  </Select>
-                ) : (
-                  <StatusBadge domain="finding" value={selected.status} dot />
-                )}
+                      <SelectTrigger
+                        size="sm"
+                        className="h-7 w-auto border-none px-1 shadow-none focus-visible:ring-0"
+                        aria-label={ui("screen.d5e74de3449e74")}
+                      >
+                        <StatusBadge domain="finding" value={selected.status} dot />
+                      </SelectTrigger>
+                      <SelectContent position="popper" align="end">
+                        <SelectGroup>
+                          {FINDING_STATUSES.map((st) => (
+                            <SelectItem key={st} value={st}>
+                              {statusMeta("finding", st, t).label}
+                            </SelectItem>
+                          ))}
+                        </SelectGroup>
+                      </SelectContent>
+                    </Select>
+                  ) : (
+                    <StatusBadge domain="finding" value={selected.status} dot />
+                  )}
+                </div>
                 <Button asChild variant="ghost" size="sm">
                   <Link href={`/function/findings/detail?id=${selected.finding_id || selected.id}`}>
                     {ui("screen.978074e2b1b941")}
