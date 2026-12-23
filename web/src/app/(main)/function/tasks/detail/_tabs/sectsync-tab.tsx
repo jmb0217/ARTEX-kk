@@ -1,15 +1,13 @@
 "use client";
 import * as React from "react";
 
-import { RefreshCwIcon, SendIcon, TicketIcon } from "lucide-react";
+import { RefreshCwIcon, SearchIcon, SendIcon, TicketIcon } from "lucide-react";
 import { toast } from "sonner";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import {
   Dialog,
   DialogContent,
@@ -19,15 +17,19 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
+import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { useUITranslation } from "@/i18n/use-ui-translation";
-import { api } from "@/lib/api";
 import type { SectsyncOrderItem as SectsyncOrder } from "@/lib/api";
-import { statusMeta } from "@/lib/status";
-import type { Finding } from "@/lib/types";
+import { api } from "@/lib/api";
+import { SEVERITY_FILTER_OPTIONS, statusMeta } from "@/lib/status";
+import type { Finding, Severity } from "@/lib/types";
 
-// 与后端 sectsyncExcludedStatuses 保持一致：分流结论已定性的漏洞不推送。
-const EXCLUDED_STATUSES = new Set(["false_positive", "duplicate", "ignored", "risk_accepted"]);
+// 与后端 sectsyncExcludedStatuses 保持一致：已修复/忽略/误报/重复/风险接受的漏洞不推送。
+const EXCLUDED_STATUSES = new Set(["fixed", "false_positive", "duplicate", "ignored", "risk_accepted"]);
 
 const STATUS_BADGE_CLASS: Record<string, string> = {
   creating: "bg-sky-600 hover:bg-sky-600",
@@ -54,8 +56,70 @@ export function SectsyncTab({ taskId }: { taskId: string }) {
   const [userIdDirty, setUserIdDirty] = React.useState(false);
   const [savingUserId, setSavingUserId] = React.useState(false);
   const [testingConn, setTestingConn] = React.useState(false);
+  const [search, setSearch] = React.useState("");
+  // 危害等级多选：空数组 = 全部（不筛选）。
+  const [severities, setSeverities] = React.useState<Severity[]>([]);
 
   const pushable = React.useMemo(() => findings.filter((f) => !EXCLUDED_STATUSES.has(f.status)), [findings]);
+
+  // 筛选条件可叠加：关键词（标题/漏洞类型）+ 危害等级（可多选）。
+  const filtered = React.useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return pushable.filter((f) => {
+      if (severities.length > 0 && !severities.includes(f.severity)) return false;
+      if (q) {
+        const hay = `${f.name ?? ""} ${f.vulnclass ?? ""}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [pushable, severities, search]);
+
+  // 多选 ToggleGroup 的「全部」项只在未选任何等级时高亮；点它清空等级筛选。
+  const severityToggleValue = severities.length === 0 ? ["all"] : severities;
+  const onSeverityToggle = (next: string[]) => {
+    if (next.includes("all") && !severityToggleValue.includes("all")) {
+      setSeverities([]);
+      return;
+    }
+    setSeverities(next.filter((v) => v !== "all") as Severity[]);
+  };
+
+  // 漏洞列表刷新后剔除已不可推送的勾选，避免推送已修复/忽略的旧选择。
+  React.useEffect(() => {
+    setSelected((prev) => {
+      if (prev.size === 0) return prev;
+      const valid = new Set(pushable.map((f) => f.id));
+      let changed = false;
+      const next = new Set<string>();
+      prev.forEach((id) => {
+        if (valid.has(id)) next.add(id);
+        else changed = true;
+      });
+      return changed ? next : prev;
+    });
+  }, [pushable]);
+
+  const selectedFilteredCount = React.useMemo(
+    () => filtered.reduce((n, f) => n + (selected.has(f.id) ? 1 : 0), 0),
+    [filtered, selected],
+  );
+  const allFilteredSelected = filtered.length > 0 && selectedFilteredCount === filtered.length;
+  const someFilteredSelected = selectedFilteredCount > 0 && !allFilteredSelected;
+  let headerChecked: boolean | "indeterminate" = false;
+  if (allFilteredSelected) headerChecked = true;
+  else if (someFilteredSelected) headerChecked = "indeterminate";
+
+  const toggleSelectAll = (checked: boolean) => {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      for (const f of filtered) {
+        if (checked) next.add(f.id);
+        else next.delete(f.id);
+      }
+      return next;
+    });
+  };
 
   const loadFindings = React.useCallback(() => {
     setLoadingFindings(true);
@@ -187,7 +251,14 @@ export function SectsyncTab({ taskId }: { taskId: string }) {
             <SendIcon className="size-4" /> {ui("sectsync.tabTitle")}
           </CardTitle>
           <div className="flex items-center gap-2">
-            <Button variant="outline" size="sm" onClick={() => { loadFindings(); loadOrders(); }}>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                loadFindings();
+                loadOrders();
+              }}
+            >
               <RefreshCwIcon className="size-3.5" /> {ui("sectsync.refresh")}
             </Button>
             <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
@@ -203,7 +274,10 @@ export function SectsyncTab({ taskId }: { taskId: string }) {
                 </DialogHeader>
                 {resumableOrder && (
                   <p className="text-muted-foreground text-xs">
-                    {liveUI("sectsync.resumeHint", { count: resumableOrder.suborder_count ?? 0, orderId: resumableOrder.order_id })}
+                    {liveUI("sectsync.resumeHint", {
+                      count: resumableOrder.suborder_count ?? 0,
+                      orderId: resumableOrder.order_id,
+                    })}
                   </p>
                 )}
                 <Textarea
@@ -239,62 +313,106 @@ export function SectsyncTab({ taskId }: { taskId: string }) {
                 }}
               />
             </div>
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={!userIdDirty || savingUserId}
-              onClick={saveUserId}
-            >
+            <Button variant="outline" size="sm" disabled={!userIdDirty || savingUserId} onClick={saveUserId}>
               {savingUserId ? ui("sectsync.saving") : ui("sectsync.saveUserId")}
             </Button>
             <Button variant="outline" size="sm" disabled={testingConn || !userId.trim()} onClick={testConn}>
               {testingConn ? ui("sectsync.testing") : ui("sectsync.test")}
             </Button>
           </div>
-          {configReady === false && (
-            <p className="text-xs text-muted-foreground">{ui("sectsync.configMissing")}</p>
-          )}
+          {configReady === false && <p className="text-xs text-muted-foreground">{ui("sectsync.configMissing")}</p>}
           {loadingFindings && <p className="text-muted-foreground text-sm">{ui("sectsync.loadingOrders")}</p>}
           {!loadingFindings && pushable.length === 0 && (
             <p className="text-muted-foreground text-sm">{ui("sectsync.noFindings")}</p>
           )}
           {!loadingFindings && pushable.length > 0 && (
             <>
-              <div className="mb-2 flex items-center gap-3 text-xs">
-                <span className="text-muted-foreground">
-                  {selected.size > 0
-                    ? liveUI("sectsync.selectedCount", { count: selected.size })
-                    : liveUI("sectsync.allFindings", { count: pushable.length })}
-                </span>
-                {selected.size > 0 && (
-                  <Button variant="link" size="sm" className="h-auto p-0 text-xs" onClick={() => setSelected(new Set())}>
-                    {ui("sectsync.clearSelection")}
-                  </Button>
-                )}
-              </div>
-              <div className="max-h-80 space-y-1 overflow-y-auto">
-                {pushable.map((f) => {
-                  const meta = statusMeta("finding", f.status, (k) => ui(k));
-                  const label = f.name?.trim() || f.vulnclass.trim() || `#${f.id}`;
-                  return (
-                    <div
-                      key={f.id}
-                      className="flex items-center gap-2 rounded px-2 py-1.5 text-sm"
+              <div className="flex flex-wrap items-center gap-2">
+                <InputGroup className="w-full sm:w-64">
+                  <InputGroupInput
+                    type="search"
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                    placeholder={ui("sectsync.filterSearchPlaceholder")}
+                    aria-label={ui("sectsync.filterSearchPlaceholder")}
+                  />
+                  <InputGroupAddon>
+                    <SearchIcon aria-hidden="true" />
+                  </InputGroupAddon>
+                </InputGroup>
+                <ToggleGroup
+                  type="multiple"
+                  value={severityToggleValue}
+                  onValueChange={onSeverityToggle}
+                  variant="outline"
+                  size="sm"
+                  spacing={0}
+                >
+                  {SEVERITY_FILTER_OPTIONS.map(([val]) => (
+                    <ToggleGroupItem
+                      key={val}
+                      value={val}
+                      aria-label={ui(val === "all" ? "common.all" : `status.severity.${val}`)}
                     >
-                      <Checkbox checked={selected.has(f.id)} onCheckedChange={() => toggle(f.id)} />
-                      <Badge variant="outline" className="shrink-0 text-[10px] uppercase">
-                        {f.severity}
-                      </Badge>
-                      <span className="min-w-0 flex-1 truncate" title={label}>
-                        {label}
-                      </span>
-                      <Badge variant="secondary" className="shrink-0 text-[10px]">
-                        {meta.label}
-                      </Badge>
-                    </div>
-                  );
-                })}
+                      {ui(val === "all" ? "common.all" : `status.severity.${val}`)}
+                    </ToggleGroupItem>
+                  ))}
+                </ToggleGroup>
               </div>
+              {filtered.length === 0 ? (
+                <p className="text-muted-foreground text-sm">{ui("sectsync.noFilteredFindings")}</p>
+              ) : (
+                <>
+                  <div className="mb-2 flex items-center gap-3 text-xs">
+                    <div className="flex items-center gap-1.5">
+                      <Checkbox
+                        id="sectsync-select-all"
+                        checked={headerChecked}
+                        onCheckedChange={(checked) => toggleSelectAll(checked === true)}
+                        aria-label={ui("sectsync.selectAll")}
+                      />
+                      <Label htmlFor="sectsync-select-all" className="cursor-pointer text-xs">
+                        {ui("sectsync.selectAll")}
+                      </Label>
+                    </div>
+                    <span className="text-muted-foreground">
+                      {selected.size > 0
+                        ? liveUI("sectsync.selectedCount", { count: selected.size })
+                        : liveUI("sectsync.filteredCount", { count: filtered.length, total: pushable.length })}
+                    </span>
+                    {selected.size > 0 && (
+                      <Button
+                        variant="link"
+                        size="sm"
+                        className="h-auto p-0 text-xs"
+                        onClick={() => setSelected(new Set())}
+                      >
+                        {ui("sectsync.clearSelection")}
+                      </Button>
+                    )}
+                  </div>
+                  <div className="max-h-80 space-y-1 overflow-y-auto">
+                    {filtered.map((f) => {
+                      const meta = statusMeta("finding", f.status, (k) => ui(k));
+                      const label = f.name?.trim() || f.vulnclass.trim() || `#${f.id}`;
+                      return (
+                        <div key={f.id} className="flex items-center gap-2 rounded px-2 py-1.5 text-sm">
+                          <Checkbox checked={selected.has(f.id)} onCheckedChange={() => toggle(f.id)} />
+                          <Badge variant="outline" className="shrink-0 text-[10px] uppercase">
+                            {f.severity}
+                          </Badge>
+                          <span className="min-w-0 flex-1 truncate" title={label}>
+                            {label}
+                          </span>
+                          <Badge variant="secondary" className="shrink-0 text-[10px]">
+                            {meta.label}
+                          </Badge>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </>
+              )}
             </>
           )}
         </CardContent>
@@ -313,9 +431,7 @@ export function SectsyncTab({ taskId }: { taskId: string }) {
             <ul className="space-y-2">
               {orders.map((o) => (
                 <li key={o.id} className="flex items-center gap-2 rounded border p-2 text-sm">
-                  <Badge className={STATUS_BADGE_CLASS[o.status] ?? ""}>
-                    {ui(`sectsync.status.${o.status}`)}
-                  </Badge>
+                  <Badge className={STATUS_BADGE_CLASS[o.status] ?? ""}>{ui(`sectsync.status.${o.status}`)}</Badge>
                   <span className="min-w-0 flex-1 truncate" title={o.name}>
                     {o.name || o.order_id || `#${o.id}`}
                   </span>

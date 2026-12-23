@@ -74,25 +74,35 @@ export const sectsyncMessages = {
   // ── 任务详情页「漏洞推送」tab ──
   "sectsync.tabTitle": ["漏洞推送", "Vuln push"],
   "sectsync.tabDescription": [
-    "把本任务的发现漏洞推送到 SECTS 工单平台。未勾选时默认推送全部可推漏洞（自动排除误报/重复/忽略/风险接受及已推送的）。",
-    "Push this task's findings to the SECTS order platform. With nothing selected, all pushable findings are sent (false-positive/duplicate/ignored/risk-accepted and already-pushed ones are excluded).",
+    "把本任务的发现漏洞推送到 SECTS 工单平台。未勾选时默认推送全部可推漏洞（自动排除已修复/误报/重复/忽略/风险接受及已推送的）。",
+    "Push this task's findings to the SECTS order platform. With nothing selected, all pushable findings are sent (fixed/false-positive/duplicate/ignored/risk-accepted and already-pushed ones are excluded).",
   ],
   "sectsync.selectFindings": ["勾选要推送的漏洞", "Select findings to push"],
   "sectsync.allFindings": ["全部（{{count}} 条可推）", "All ({{count}} pushable)"],
   "sectsync.selectedCount": ["已选 {{count}} 条", "{{count}} selected"],
+  "sectsync.filteredCount": ["筛选出 {{count}} / {{total}} 条可推", "{{count}} of {{total}} pushable"],
+  "sectsync.selectAll": ["全选", "Select all"],
+  "sectsync.filterSearchPlaceholder": ["搜索漏洞标题…", "Search finding titles…"],
+  "sectsync.noFilteredFindings": ["当前筛选条件下没有可推送的漏洞", "No pushable findings match the filters"],
   "sectsync.noFindings": ["本任务暂无可推送的漏洞", "No pushable findings in this task"],
   "sectsync.loadFindingsFailed": ["读取漏洞列表失败：{{message}}", "Could not load findings: {{message}}"],
   "sectsync.resumeHint": [
     "检测到未完成的推送（{{count}} 条子单已写入工单 {{orderId}}），本次将续推该工单。",
     "An unfinished push was detected ({{count}} suborders already in order {{orderId}}); this push will resume that order.",
   ],
-  "sectsync.configMissing": ["尚未配置 SECTS 集成，请先到「工单同步」页面完成设置", "SECTS integration is not configured yet; set it up on the Vuln order sync page first"],
+  "sectsync.configMissing": [
+    "尚未配置 SECTS 集成，请先到「工单同步」页面完成设置",
+    "SECTS integration is not configured yet; set it up on the Vuln order sync page first",
+  ],
   "sectsync.cancel": ["取消", "Cancel"],
   "sectsync.clearSelection": ["清空选择", "Clear selection"],
   // ── 任务级负责人工号 ──
   "sectsync.saveUserId": ["保存工号", "Save employee ID"],
   "sectsync.userIdSaved": ["负责人工号已保存", "Employee ID saved"],
   "sectsync.userIdSaveFailed": ["保存工号失败：{{message}}", "Could not save employee ID: {{message}}"],
-  "sectsync.userIdInvalid": ["工号格式无效（应为纯数字，如 23001056）", "Invalid employee ID (digits only, e.g. 23001056)"],
+  "sectsync.userIdInvalid": [
+    "工号格式无效（应为纯数字，如 23001056）",
+    "Invalid employee ID (digits only, e.g. 23001056)",
+  ],
   "sectsync.userIdRequired": ["请先填写并保存负责人工号", "Fill in and save the employee ID first"],
 } as const;
