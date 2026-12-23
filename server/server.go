@@ -1048,6 +1048,13 @@ func (s *Server) Handler() http.Handler {
 	})
 	mux.HandleFunc("GET /api/settings", s.getSettings)
 	mux.HandleFunc("PUT /api/settings", s.putSettings)
+	// SECTS 漏洞工单集成：配置 + 连通性测试 + 推送/核验/历史。
+	mux.HandleFunc("GET /api/sectsync/config", s.sectsyncGetConfig)
+	mux.HandleFunc("PUT /api/sectsync/config", s.sectsyncPutConfig)
+	mux.HandleFunc("POST /api/sectsync/test", s.sectsyncTest)
+	mux.HandleFunc("POST /api/sectsync/push", s.sectsyncPush)
+	mux.HandleFunc("POST /api/sectsync/orders/{id}/verify", s.sectsyncVerify)
+	mux.HandleFunc("GET /api/sectsync/orders", s.sectsyncListOrders)
 	// 漏洞 IM 推送。渠道是「多实例 + 各自过滤规则」的资源，因此独立成一组
 	// REST 接口，而不是塞进扁平的 /api/settings 键值里。
 	mux.HandleFunc("GET /api/notify/meta", s.notifyMeta)

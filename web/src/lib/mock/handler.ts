@@ -2838,6 +2838,11 @@ function route(m: string, path: string, seg: string[], q: URLSearchParams, b: Re
   if (path === "/sync/scopesentry/tasks") return { tasks: [] };
   if (path === "/sync/scopesentry/sync") return { synced: {}, companies: null, warnings: null, errors: null };
 
+  // ── sectsync（demo：未配置、无推送记录）──
+  if (path === "/sectsync/config")
+    return { enabled: false, base_url: "", user_id: "", mode: "page", token_set: false, token_mask: "", has_api_key: false };
+  if (path === "/sectsync/orders") return { orders: [] };
+
   // ── skills ──
   if (path === "/skills" && m === "GET") return { skills: D.skills };
   if (path === "/skills/missing") return { missing: D.missingSkills };

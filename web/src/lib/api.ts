@@ -237,6 +237,21 @@ export interface McpServerAuditEntry {
   created_at: string;
 }
 
+// SECTS 工单推送记录（/api/sectsync/orders 的行）。status 由后端推送流程写入：
+// creating / synced / verify_failed / failed / expired。
+export interface SectsyncOrderItem {
+  id: number;
+  order_id: string;
+  name: string;
+  status: string;
+  task_id: string;
+  finding_ids?: string[] | null;
+  error?: string;
+  suborder_count?: number;
+  verified_at?: string;
+  created_at?: string;
+}
+
 export class ApiError extends Error {
   constructor(
     message: string,
@@ -1773,6 +1788,37 @@ export const api = {
       warnings: string[] | null;
       errors: string[] | null;
     }>("/sync/scopesentry/sync", body),
+
+  // ---- SECTS 漏洞工单集成（/api/sectsync/*）----
+  sectsyncConfig: () =>
+    get<{
+      enabled: boolean;
+      base_url: string;
+      user_id: string;
+      mode: string;
+      token_set: boolean;
+      token_mask: string;
+      has_api_key: boolean;
+    }>("/sectsync/config"),
+  // token / api_key 缺省或留空 = 保持后端已存的值不变。
+  sectsyncSaveConfig: (body: {
+    enabled: boolean;
+    base_url: string;
+    user_id: string;
+    mode: string;
+    token?: string;
+    api_key?: string;
+  }) => put<{ enabled: boolean; base_url: string; user_id: string; mode: string }>("/sectsync/config", body),
+  sectsyncTest: () => post<{ ok: boolean; user_name: string }>("/sectsync/test", {}),
+  sectsyncPush: (body: { task_id: string; finding_ids?: string[]; notes?: string; priority?: number }) =>
+    post<{ order_id: string; suborder_count: number; synced: boolean; order?: unknown }>("/sectsync/push", body),
+  sectsyncOrders: (taskId = "", limit = 50) => {
+    const p = new URLSearchParams();
+    if (taskId) p.set("task_id", taskId);
+    p.set("limit", String(limit));
+    return get<{ orders: SectsyncOrderItem[] }>(`/sectsync/orders?${p.toString()}`).then((r) => ({ orders: arr(r.orders) }));
+  },
+  sectsyncVerifyOrder: (id: number) => post<{ matched: number; total: number }>(`/sectsync/orders/${id}/verify`, {}),
 
   // ---- skills (文件系统) ----
   skills: () => get<{ skills: SkillItem[] }>("/skills").then((r) => arr(r.skills)),

@@ -1729,3 +1729,36 @@ CREATE TABLE IF NOT EXISTS mcp_audit_log (
     duration_ms BIGINT NOT NULL DEFAULT 0,
     created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- =====================================================================
+-- SECTS 漏洞工单集成：一条工单(order)承载某次推送的多条漏洞子单(suborder)
+--   sectsync_orders  每次推送的同步记录：先落一行 creating，拿到平台
+--                    order_id 后回写；失败/校验不通过时也留在表里供追溯。
+--                    平台侧的工单不可删，所以这里的记录只追加不删除。
+-- =====================================================================
+CREATE TABLE IF NOT EXISTS sectsync_orders (
+    id BIGSERIAL PRIMARY KEY,
+    -- SECTS 平台的工单 id（createAndUpdate 返回）。推送失败时为空串——
+    -- 空串本身就是「平台侧还没有这张单」的可靠标记，重复推送前据此判断。
+    order_id TEXT NOT NULL DEFAULT '',
+    -- 工单标题，推送时随 CreateOrder 发给平台，冗余保存便于界面回显。
+    name TEXT NOT NULL DEFAULT '',
+    -- creating / synced / verify_failed / failed / expired。
+    -- creating 表示已落库但推送未完成（含进程中断残留），不是终态。
+    status TEXT NOT NULL DEFAULT 'creating',
+    -- task_id 外键是 ON DELETE SET NULL 而不是 CASCADE：任务删了，
+    -- 同步记录要保留，order_id 更要留住——它是平台侧那张工单的唯一线索。
+    task_id BIGINT REFERENCES tasks(id) ON DELETE SET NULL,
+    -- 本次推送覆盖的 finding id 列表；verify_failed 时据此回平台逐条核对。
+    finding_ids JSONB NOT NULL DEFAULT '[]',
+    -- 最近一次失败原因，成功同步后清空。
+    error TEXT NOT NULL DEFAULT '',
+    -- 实际写入平台的子单数量，校验时与平台返回的子单数比对。
+    suborder_count INTEGER NOT NULL DEFAULT 0,
+    -- 回读校验通过的时间；NULL 表示尚未校验。
+    verified_at TIMESTAMPTZ,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_sects_orders_task ON sectsync_orders(task_id, id DESC);
+CREATE INDEX IF NOT EXISTS idx_sects_orders_created ON sectsync_orders(created_at DESC);

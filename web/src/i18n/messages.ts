@@ -6,6 +6,7 @@ import { notifyMessages } from "./notify-messages";
 import { overviewMessages } from "./overview-messages";
 import { scheduleMessages } from "./schedule-messages";
 import screenCatalog from "./screen-catalog.json";
+import { sectsyncMessages } from "./sectsync-messages";
 import { settingsMessages } from "./settings-messages";
 import { settingsRuntimeMessages } from "./settings-runtime-messages";
 import { taskMessages } from "./task-messages";
@@ -17,6 +18,7 @@ export const messages = {
   ...termsMessages,
   ...taskMessages,
   ...notifyMessages,
+  ...sectsyncMessages,
   ...findingMessages,
   ...inlineEditorMessages,
   ...scheduleMessages,
@@ -52,6 +54,7 @@ export const messages = {
   "nav.llm-records": ["LLM 录制", "LLM recordings"],
   "nav.assets": ["资产", "Assets"],
   "nav.sync": ["资产同步", "Asset sync"],
+  "nav.sectsync": ["工单同步", "Vuln order sync"],
   "nav.workspace": ["工作空间", "Workspace"],
   "nav.llm": ["LLM", "LLM"],
   "nav.agents": ["Agent", "Agents"],

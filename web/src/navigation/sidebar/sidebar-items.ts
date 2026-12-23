@@ -23,6 +23,7 @@ import {
   Sparkles,
   Target,
   Terminal,
+  Ticket,
   Wrench,
 } from "lucide-react";
 
@@ -80,6 +81,7 @@ export const sidebarItems: NavGroup[] = [
       { id: "llm-records", title: "LLM 录制", url: "/function/llm-records", icon: Radio },
       { id: "assets", title: "资产", url: "/function/assets", icon: Network },
       { id: "sync", title: "资产同步", url: "/function/sync", icon: FolderSync },
+      { id: "sectsync", title: "工单同步", url: "/function/sectsync", icon: Ticket },
       { id: "workspace", title: "工作空间", url: "/function/workspace", icon: FolderOpen },
     ],
   },
