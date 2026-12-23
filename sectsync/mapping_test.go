@@ -1,6 +1,9 @@
 package sectsync
 
 import (
+	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -32,9 +35,11 @@ func TestReportSections(t *testing.T) {
 			wantFix:   "升级依赖",
 		},
 		{
-			name:         "粗体伪标签不触发分节",
+			// skill 的 LABEL_RE 先于粗体元数据判断执行，因此粗体包裹的
+			// 已知章节标签仍会被识别为分节（与脚本实测行为一致）。
+			name:         "粗体章节标签按 skill 规则识别",
 			report:       "**修复建议**：这不是真标签\n风险概述：真实概述\n",
-			wantFix:      "",
+			wantFix:      "这不是真标签",
 			wantOverview: "真实概述",
 		},
 		{
@@ -51,9 +56,25 @@ func TestReportSections(t *testing.T) {
 			wantExtra:    "数据泄露",
 		},
 		{
-			name:         "无标签的正文不进任何桶",
+			// 与 Python 一致：第一个标签之前的正文默认归入 overview。
+			name:         "无标签的正文默认归入概述",
 			report:       "这是一段没有标签的散文。\n风险概述：概述一\n",
-			wantOverview: "概述一",
+			wantOverview: "这是一段没有标签的散文。\n概述一",
+		},
+		{
+			// ARTEX 报告章节标题是 `## 概述` 这类 markdown 标题，必须被识别为标签，
+			// 否则 overview/root/fix 全空。PoC 标题需保留为标记行供 remark 提取。
+			name: "真实报告风格的二级标题分节",
+			report: "## 概述\n系统存在越权。\n" +
+				"## 根因分析\n接口未校验权限。\n" +
+				"## 修复建议\n增加鉴权。\n" +
+				"## PoC\ncurl http://x\n" +
+				"## 影响与危害\n数据泄露\n",
+			wantOverview: "系统存在越权。",
+			wantRoot:     "接口未校验权限。",
+			wantFix:      "增加鉴权。",
+			wantRepro:    "## PoC\n\ncurl http://x",
+			wantExtra:    "数据泄露",
 		},
 	}
 	for _, tc := range cases {
@@ -339,5 +360,63 @@ func TestLevelMaps(t *testing.T) {
 		if LevelTag[k] != v {
 			t.Errorf("LevelTag[%q] = %q, want %q", k, LevelTag[k], v)
 		}
+	}
+}
+
+// TestReportMappingMatchesSkillFixture 用与 create-vuln-order skill 脚本
+// 实测输出逐字节一致的期望值锁定完整映射链路（分节 → condense /
+// build_solution / build_remark）。
+func TestReportMappingMatchesSkillFixture(t *testing.T) {
+	report, err := os.ReadFile(filepath.Join("testdata", "sample_report.md"))
+	if err != nil {
+		t.Fatalf("read fixture: %v", err)
+	}
+	wantRaw, err := os.ReadFile(filepath.Join("testdata", "sample_report_expected.json"))
+	if err != nil {
+		t.Fatalf("read expected: %v", err)
+	}
+	var want map[string]string
+	if err := json.Unmarshal(wantRaw, &want); err != nil {
+		t.Fatalf("parse expected: %v", err)
+	}
+	overview, root, fix, repro, extra := ReportSections(string(report))
+	got := map[string]string{
+		"description": Condense(overview, MaxDescription),
+		"solution":    BuildSolution(root, fix, extra, MaxSolution),
+		"remark":      BuildRemark(repro),
+	}
+	for k, w := range want {
+		if got[k] != w {
+			t.Errorf("%s mismatch\n got: %q\nwant: %q", k, got[k], w)
+		}
+	}
+}
+
+func TestBuildRemarkOnlyPoCAndBudget(t *testing.T) {
+	repro := "## PoC\n" +
+		"说明（带括号补充）先看第一句。后面丢弃。\n" +
+		"```bash\n" +
+		"# 注释行原样保留\n" +
+		"curl http://example.com\n" +
+		"```\n" +
+		"## 证据\n不应出现在 remark 里\n"
+	got := BuildRemark(repro)
+	if strings.Contains(got, "证据") || strings.Contains(got, "不应出现") {
+		t.Errorf("remark leaked non-PoC chapter: %q", got)
+	}
+	if !strings.Contains(got, "# 注释行原样保留") || !strings.Contains(got, "--------") {
+		t.Errorf("fence content/separator lost: %q", got)
+	}
+	if strings.Contains(got, "带括号补充") {
+		t.Errorf("parenthetical aside not squeezed: %q", got)
+	}
+	// 超预算时保留头部并带省略标记，总长度不超 limit。
+	long := "## PoC\n" + strings.Repeat("一行很长的叙述内容。\n", 500)
+	cut := BuildRemarkLimit(long, 300)
+	if runeLen(cut) > 300 {
+		t.Errorf("truncated remark %d runes exceeds limit 300", runeLen(cut))
+	}
+	if !strings.Contains(cut, "后续内容略") {
+		t.Errorf("expected omission marker in %q", cut)
 	}
 }

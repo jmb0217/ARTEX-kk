@@ -7,10 +7,10 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 )
 
 // TokenExpiredError signals a 401-style rejection: credentials must be
@@ -42,8 +42,6 @@ type Client struct {
 	cookie string
 	http   *http.Client
 }
-
-var whitespaceNormRe = regexp.MustCompile(`\s+`)
 
 func NewClient(cfg Config) *Client {
 	return &Client{
@@ -314,4 +312,13 @@ func (c *Client) ListSuborders(ctx context.Context, orderID string) ([]RemoteSub
 }
 
 // NormName strips all whitespace for the name comparison used by verification.
-func NormName(s string) string { return whitespaceNormRe.ReplaceAllString(s, "") }
+// Uses unicode.IsSpace to match Python's `re.sub(r"\s+", "", ...)` (which also
+// strips full-width / non-breaking spaces the platform may inject).
+func NormName(s string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsSpace(r) {
+			return -1
+		}
+		return r
+	}, s)
+}

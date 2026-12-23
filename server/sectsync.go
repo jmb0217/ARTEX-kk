@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -28,8 +27,9 @@ const sectsyncFindingsPageLimit = 2000
 const sectsyncModePage = "page"
 
 // sectsyncExcludedStatuses 是默认推送口径要跳过的分流状态：它们代表
-// 「不需要上平台」的人工结论，推送前必须在 ARTEX 侧过滤。
+// 「不需要上平台」的人工结论（含已修复/忽略），推送前必须在 ARTEX 侧过滤。
 var sectsyncExcludedStatuses = map[string]bool{
+	db.FindingFixed:         true,
 	db.FindingFalsePositive: true,
 	db.FindingDuplicate:     true,
 	db.FindingIgnored:       true,
@@ -247,9 +247,6 @@ func (s *Server) sectsyncPush(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "task_id 不能为空")
 		return
 	}
-	if req.Priority == "" {
-		req.Priority = "2"
-	}
 	cfg, _, err := s.sectsyncLoadConfig(pg)
 	if err != nil {
 		writeErr(w, 500, "读取 SECTS 配置失败: "+err.Error())
@@ -286,8 +283,31 @@ func (s *Server) sectsyncPush(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if len(findings) == 0 {
-		writeErr(w, 400, "没有可推送的漏洞：所选发现均已推送过，或处于误报/重复/忽略/风险接受状态")
+		writeErr(w, 400, "没有可推送的漏洞：所选发现均已推送过，或处于已修复/忽略/误报/重复/风险接受状态")
 		return
+	}
+
+	// 域名/负责人随记录留档：推送记录总览要显示每条工单的域名与负责人。
+	domain := s.sectsyncOrderDomain(pg, req.TaskID, findings)
+	// 资产口径与 skill 一致：每条漏洞的资产取资产域名（domain → root_domain →
+	// ip → URL host），取不到再退回工单域名。SECTS 子单的 ip/assetName 必填，
+	// 建单前先算好并校验，避免平台上留下建到一半的工单。
+	assets := make(map[int64]string, len(findings))
+	for _, f := range findings {
+		asset := s.sectsyncFindingAsset(pg, f, domain)
+		if asset == "" {
+			writeErr(w, 400, fmt.Sprintf("漏洞 #%d 缺少可用的资产域名，无法推送", f.ID))
+			return
+		}
+		assets[f.ID] = asset
+	}
+	// 工单名称按 skill 的 orderName 规则：`<资产>系统存在安全漏洞`。
+	orderName := sectsyncOrderName(domain)
+	// 优先级未显式指定时按 skill 的 derive_priority 自动判定：
+	// CRITICAL>=1 或 HIGH>=3 → 2（高危），否则 3（中危）。
+	priority := strings.TrimSpace(req.Priority)
+	if _, ok := sectsyncPriorityLabels[priority]; !ok {
+		priority = sectsyncDerivePriority(findings)
 	}
 
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Minute)
@@ -306,12 +326,12 @@ func (s *Server) sectsyncPush(w http.ResponseWriter, r *http.Request) {
 	if name, err := client.PrincipalName(ctx, cfg.UserID); err == nil && name != "" {
 		username = name
 	}
-	// 域名/负责人随记录留档：推送记录总览要显示每条工单的域名与负责人。
-	domain := s.sectsyncOrderDomain(pg, req.TaskID, findings)
 	// 半途失败续推：同一任务存在 failed/expired 且平台侧工单已建出来的记录时，
 	// 不新建工单，直接往那张单里补推。SECTS 对同名单据无冲突约束，且子单
 	// 幂等由「已推过滤」保证——续推只会带上上次没推成功的部分。
-	row, resumable := s.sectsyncFindResumable(ctx, pg, req.TaskID)
+	// 只续推「同一工单名」的记录：旧版本建出来的失败记录（旧命名、旧字段映射）
+	// 若被复用，平台侧会保留旧工单名与旧映射的子单，因此跳过它新建干净工单。
+	row, resumable := s.sectsyncFindResumable(ctx, pg, req.TaskID, orderName)
 	if resumable {
 		row.FindingIDs = ids
 		row.Status = "creating"
@@ -334,7 +354,7 @@ func (s *Server) sectsyncPush(w http.ResponseWriter, r *http.Request) {
 	} else {
 		var err error
 		row, err = pg.InsertSectsyncOrder(ctx, &db.SectsyncOrder{
-			Name:          fmt.Sprintf("%s 漏洞工单 %s", sectsyncTaskDisplayName(task), time.Now().Format("0102")),
+			Name:          orderName,
 			Domain:        domain,
 			PrincipalID:   cfg.UserID,
 			PrincipalName: username,
@@ -350,7 +370,7 @@ func (s *Server) sectsyncPush(w http.ResponseWriter, r *http.Request) {
 
 	// 续推复用已有工单；只有新建路径才调 CreateOrder。
 	if row.OrderID == "" {
-		platformOrderID, err := client.CreateOrder(ctx, cfg.UserID, username, row.Name, req.Priority)
+		platformOrderID, err := client.CreateOrder(ctx, cfg.UserID, username, row.Name, priority)
 		if err != nil {
 			s.sectsyncFinishFailure(pg, row, err)
 			s.sectsyncWritePushError(w, err)
@@ -374,7 +394,7 @@ func (s *Server) sectsyncPush(w http.ResponseWriter, r *http.Request) {
 		if i < skip {
 			continue
 		}
-		if err := s.sectsyncAddFindingSuborder(ctx, client, pg, row, f, req.Notes); err != nil {
+		if err := s.sectsyncAddFindingSuborder(ctx, client, row, f, assets[f.ID], req.Notes); err != nil {
 			pushErr = err
 			break
 		}
@@ -406,21 +426,104 @@ func (s *Server) sectsyncPush(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// sectsyncTaskDisplayName 与任务列表的空名回退口径保持一致。
-func sectsyncTaskDisplayName(t *db.Task) string {
-	if v := strings.TrimSpace(t.Name); v != "" {
-		return v
+// sectsyncPriorityLabels 对应 skill 的 PRIORITY_MAP：1=严重 2=高危 3=中危 4=低危。
+var sectsyncPriorityLabels = map[string]string{
+	"1": "严重", "2": "高危", "3": "中危", "4": "低危",
+}
+
+// sectsyncDerivePriority 按 skill 的 derive_priority 自动判定工单危害程度：
+// CRITICAL>=1 或 HIGH>=3 → 2（高危），否则 3（中危）。
+func sectsyncDerivePriority(findings []*db.DBFinding) string {
+	crit, high := 0, 0
+	for _, f := range findings {
+		switch f.Severity {
+		case db.SeverityCritical:
+			crit++
+		case db.SeverityHigh:
+			high++
+		}
 	}
-	if v := strings.TrimSpace(t.Description); v != "" {
-		return v
+	if crit >= 1 || high >= 3 {
+		return "2"
 	}
-	return "未命名任务"
+	return "3"
+}
+
+// sectsyncPrimaryDomain 从「域名」展示值（可能是 ", " 连接的多域名）取第一个。
+func sectsyncPrimaryDomain(domain string) string {
+	domain = strings.TrimSpace(domain)
+	if i := strings.IndexByte(domain, ','); i >= 0 {
+		domain = strings.TrimSpace(domain[:i])
+	}
+	return domain
+}
+
+// sectsyncOrderName 按 skill 的 orderName 规则生成工单名称：
+// `<资产>系统存在安全漏洞`；资产为空时退化为 `系统存在安全漏洞`。
+func sectsyncOrderName(domain string) string {
+	if d := sectsyncPrimaryDomain(domain); d != "" {
+		return d + "系统存在安全漏洞"
+	}
+	return "系统存在安全漏洞"
+}
+
+// sectsyncAssetDomain 从资产行里取一个可作 SECTS 资产的标识：域名优先，
+// 其次根域名、IP，最后从 URL 解析主机名。
+func sectsyncAssetDomain(a *db.Asset) string {
+	for _, candidate := range []string{a.Domain, a.RootDomain, a.IP} {
+		if v := strings.TrimSpace(candidate); v != "" {
+			return v
+		}
+	}
+	return sectsyncURLHost(a.URL)
+}
+
+// sectsyncURLHost 从 URL 里解析主机名（去掉端口）；解析失败返回空串。
+func sectsyncURLHost(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	if !strings.Contains(raw, "://") {
+		raw = "http://" + raw
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(u.Hostname())
+}
+
+// sectsyncFindingAsset 取单条漏洞的资产（SECTS 子单的 ip / assetName）；
+// 资产优先按 domain → root_domain → ip → URL host → app_name 取单个值，
+// 取不到再退回本次工单的域名。保证 skill 要求的「资产不能为空」。
+func (s *Server) sectsyncFindingAsset(pg *db.DB, f *db.DBFinding, fallbackDomain string) string {
+	if len(f.AssetIDs) > 0 {
+		assets := s.resolveFindingAssets([]*db.DBFinding{f})
+		fieldGetters := []func(*db.Asset) string{
+			func(a *db.Asset) string { return strings.TrimSpace(a.Domain) },
+			func(a *db.Asset) string { return strings.TrimSpace(a.RootDomain) },
+			func(a *db.Asset) string { return strings.TrimSpace(a.IP) },
+			func(a *db.Asset) string { return sectsyncURLHost(a.URL) },
+			func(a *db.Asset) string { return strings.TrimSpace(a.AppName) },
+		}
+		for _, get := range fieldGetters {
+			for _, id := range f.AssetIDs {
+				if a, ok := assets[id]; ok {
+					if v := get(a); v != "" {
+						return v
+					}
+				}
+			}
+		}
+	}
+	return sectsyncPrimaryDomain(fallbackDomain)
 }
 
 // sectsyncOrderDomain 取本次推送漏洞关联资产的域名作为推送记录的「域名」：
-// 资产 domain 优先，其次 root_domain，最后 ip；多个不同值用 ", " 连接。
+// 资产 domain 优先，其次 root_domain，再看 ip/URL host；多个不同值用 ", " 连接。
 // 漏洞没有关联资产（或资产已删）时退回任务的测试范围：域名优先，再看 IP 网段。
-// 只用于记录展示，查询失败返回空串，不阻塞推送。
+// 查询失败返回空串，不阻塞推送。
 func (s *Server) sectsyncOrderDomain(pg *db.DB, taskID int64, findings []*db.DBFinding) string {
 	ids := make([]int64, 0)
 	seenID := map[int64]bool{}
@@ -437,13 +540,7 @@ func (s *Server) sectsyncOrderDomain(pg *db.DB, taskID int64, findings []*db.DBF
 			domains := make([]string, 0, 1)
 			seen := map[string]bool{}
 			for _, a := range assets {
-				d := ""
-				for _, candidate := range []string{a.Domain, a.RootDomain, a.IP} {
-					if v := strings.TrimSpace(candidate); v != "" {
-						d = v
-						break
-					}
-				}
+				d := sectsyncAssetDomain(a)
 				if d != "" && !seen[d] {
 					seen[d] = true
 					domains = append(domains, d)
@@ -539,8 +636,8 @@ func (s *Server) sectsyncEnrichOrders(ctx context.Context, pg *db.DB, orders []*
 }
 
 // sectsyncCollectFindings 确定本次要推送的漏洞：显式给了 finding_ids 就按 id
-// 取（勾选即意图，不替用户过滤分流状态）；否则取任务全部漏洞，排除分流
-// 结论与已推送过的。
+// 取，但同样要过一遍分流状态校验（已修复/忽略/误报/重复/风险接受一律不推）；
+// 否则取任务全部漏洞，排除分流结论与已推送过的。
 func (s *Server) sectsyncCollectFindings(ctx context.Context, pg *db.DB, taskID int64, wanted []int64) ([]*db.DBFinding, error) {
 	if len(wanted) > 0 {
 		seen := map[int64]bool{}
@@ -554,7 +651,7 @@ func (s *Server) sectsyncCollectFindings(ctx context.Context, pg *db.DB, taskID 
 			if err != nil {
 				return nil, fmt.Errorf("读取发现 #%d 失败：%v", id, err)
 			}
-			if f == nil {
+			if f == nil || sectsyncExcludedStatuses[f.Status] {
 				continue
 			}
 			out = append(out, f)
@@ -600,19 +697,20 @@ func (s *Server) sectsyncCollectFindings(ctx context.Context, pg *db.DB, taskID 
 	return out, nil
 }
 
-// sectsyncFindResumable 找同一任务最早一条「半途而废但平台侧工单已存在」的
-// 记录（failed/expired 且 order_id 非空），供 push 续推复用。找不到返回
-// resumable=false；此时调用方应新建记录。取最早一条是因为它是断点最靠前的
-// 记录——从它续推能覆盖该任务所有未推漏洞，更新的 failed 记录若是重复推送
-// 产生的会因「已推过滤」自然收敛。
-func (s *Server) sectsyncFindResumable(ctx context.Context, pg *db.DB, taskID int64) (*db.SectsyncOrder, bool) {
+// sectsyncFindResumable 找同一任务最早一条「半途而废但平台侧工单已存在」且
+// 工单名与本次一致的记录（failed/expired、order_id 非空、name == orderName），
+// 供 push 续推复用。找不到返回 resumable=false；此时调用方应新建记录。取最早
+// 一条是因为它是断点最靠前的记录——从它续推能覆盖该任务全部未推漏洞，更新的
+// failed 记录若是重复推送产生的会因「已推过滤」自然收敛。工单名不一致的旧记录
+// （升级前旧命名/旧字段映射）不参与续推，避免沿用平台侧旧工单名与旧子单内容。
+func (s *Server) sectsyncFindResumable(ctx context.Context, pg *db.DB, taskID int64, orderName string) (*db.SectsyncOrder, bool) {
 	rows, err := pg.ListSectsyncOrders(ctx, taskID, 0)
 	if err != nil {
 		return nil, false
 	}
 	for i := len(rows) - 1; i >= 0; i-- {
 		o := rows[i]
-		if o.OrderID != "" && (o.Status == "failed" || o.Status == "expired") {
+		if o.OrderID != "" && (o.Status == "failed" || o.Status == "expired") && strings.TrimSpace(o.Name) == orderName {
 			return o, true
 		}
 	}
@@ -644,9 +742,14 @@ func (s *Server) sectsyncWritePushError(w http.ResponseWriter, err error) {
 	writeErr(w, 502, "推送 SECTS 失败："+err.Error())
 }
 
-// sectsyncAddFindingSuborder 把一条漏洞映射成 SECTS 子单并写入。分节/
-// 压缩规则全部走 sectsync 包（与 create-vuln-order skill 已验证语义一致）。
-func (s *Server) sectsyncAddFindingSuborder(ctx context.Context, client *sectsync.Client, pg *db.DB, row *db.SectsyncOrder, f *db.DBFinding, notes string) error {
+// sectsyncAddFindingSuborder 把一条漏洞映射成 SECTS 子单并写入。字段映射
+// 严格对齐 create-vuln-order skill 脚本：
+//   - issueDescription ← 概述章节 condense 到 1000；
+//   - issueSolution ← 根因分析 + 修复建议（保留标题结构）压缩到 1000；
+//   - remark ← 仅 PoC 章节（代码块原样、围栏转 --------、叙述行压缩）≤5000，
+//     推送对话框填写的说明放在最前面；
+//   - ip / assetName ← 资产域名（asset 参数）。
+func (s *Server) sectsyncAddFindingSuborder(ctx context.Context, client *sectsync.Client, row *db.SectsyncOrder, f *db.DBFinding, asset, notes string) error {
 	level, ok := sectsync.Level[f.Severity]
 	if !ok {
 		level = "3"
@@ -654,53 +757,47 @@ func (s *Server) sectsyncAddFindingSuborder(ctx context.Context, client *sectsyn
 	payload := sectsync.SuborderPayload{
 		Name:  sectsync.BuildSuborderName(f.Severity, f.Name, f.VulnClass),
 		Level: level,
-		Asset: s.sectsyncAssetLabel(pg, f),
+		Asset: asset,
 	}
-	// 备注 = 用户填的推送说明 + 压缩后的漏洞人工备注；预留 200 字符给
-	// notes 与拼接余量，避免 remark 超预算。
 	baseRemark := strings.TrimSpace(notes)
-	remarkBudget := sectsync.MaxRemark - 200 - len([]rune(baseRemark))
-	if remarkBudget < 0 {
-		remarkBudget = 0
+	if r := []rune(baseRemark); len(r) > sectsync.MaxRemark {
+		baseRemark = string(r[:sectsync.MaxRemark])
 	}
+	var pocRemark string
 	if strings.TrimSpace(f.Report) != "" {
 		overview, root, fix, repro, extra := sectsync.ReportSections(f.Report)
+		payload.Description = sectsync.Condense(overview, sectsync.MaxDescription)
 		payload.Solution = sectsync.BuildSolution(root, fix, extra, sectsync.MaxSolution)
-		payload.Description = sectsync.FitLines(strings.TrimSpace(overview+"\n\n"+repro), sectsync.MaxDescription)
+		budget := sectsync.MaxRemark
+		if baseRemark != "" {
+			budget = sectsync.MaxRemark - len([]rune(baseRemark)) - 2
+		}
+		if budget >= 30 {
+			pocRemark = sectsync.BuildRemarkLimit(repro, budget)
+		}
 	} else {
 		// 没有正式报告：用 summary/evidence 拼降级版本，压缩后填入。
-		payload.Description = sectsync.FitLines(strings.TrimSpace(f.Summary+"\n\n"+f.Evidence), sectsync.MaxDescription)
+		payload.Description = sectsync.Condense(strings.TrimSpace(f.Summary+"\n\n"+f.Evidence), sectsync.MaxDescription)
 		payload.Solution = sectsync.Condense(f.Summary, sectsync.MaxSolution)
 	}
 	if strings.TrimSpace(payload.Description) == "" {
-		payload.Description = sectsync.FitLines(f.Summary, sectsync.MaxDescription)
+		payload.Description = sectsync.Condense(f.Summary, sectsync.MaxDescription)
 	}
-	payload.Remark = strings.TrimSpace(strings.TrimSpace(baseRemark + "\n\n" + sectsync.Condense(f.Remark, remarkBudget)))
+	// issueDescription 在平台侧是必填项：报告/摘要都为空时用漏洞标题兜底，
+	// 避免整单推送卡在「详细描述不能为空！」。
+	if strings.TrimSpace(payload.Description) == "" {
+		payload.Description = sectsync.Condense(f.Name, sectsync.MaxDescription)
+	}
+	switch {
+	case baseRemark == "":
+		payload.Remark = pocRemark
+	case strings.TrimSpace(pocRemark) == "":
+		payload.Remark = baseRemark
+	default:
+		payload.Remark = baseRemark + "\n\n" + strings.TrimSpace(pocRemark)
+	}
 	_, err := client.AddSuborder(ctx, row.OrderID, payload)
 	return err
-}
-
-// sectsyncAssetLabel 取漏洞关联资产的展示名：域名优先，其次 IP/URL/应用名。
-func (s *Server) sectsyncAssetLabel(pg *db.DB, f *db.DBFinding) string {
-	if len(f.AssetIDs) == 0 {
-		return ""
-	}
-	assets := s.resolveFindingAssets([]*db.DBFinding{f})
-	var parts []string
-	for _, id := range f.AssetIDs {
-		a, ok := assets[id]
-		if !ok {
-			continue
-		}
-		for _, cand := range []string{a.Domain, a.RootDomain, a.IP, a.URL, a.AppName} {
-			if v := strings.TrimSpace(cand); v != "" {
-				parts = append(parts, v)
-				break
-			}
-		}
-	}
-	sort.Strings(parts)
-	return strings.Join(parts, ", ")
 }
 
 // POST /api/sectsync/orders/{id}/verify — 拉平台侧子单与当时推送的漏洞名

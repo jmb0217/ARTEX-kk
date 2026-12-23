@@ -1,7 +1,7 @@
 // Package sectsync pushes ARTEX findings into the SECTS vulnerability order
-// platform. The field mapping and text-condensing rules are ported from the
-// battle-tested create-vuln-order skill so payloads match what triage teams
-// already expect.
+// platform. The field mapping and text-condensing rules are a line-for-line
+// port of the create-vuln-order skill script (create_vuln_order.py) so payloads
+// match what the platform and triage teams already expect.
 package sectsync
 
 import (
@@ -34,24 +34,136 @@ var LevelTag = map[string]string{
 	"low":      "LOW",
 }
 
+// sectionMap / sectionOrder mirror SECTION_MAP in the skill script. Order
+// matters: it is the regex alternation order (longer labels first). Lookup is
+// case-sensitive, exactly like Python's dict lookup of the captured label.
 var (
-	sectionKeys  = []string{"风险概述", "概述", "影响与危害", "风险来源", "根因分析", "原因分析", "影响", "受影响范围", "修复建议", "整改建议", "加固建议", "测试过程", "复现步骤", "PoC", "POC", "poc", "证据", "前置条件", "结果", "关联流量证据", "截图说明"}
-	sectionAlt   = strings.Join(sectionKeys, "|")
-	labelRe      = regexp.MustCompile(`(?i)^\s*[-*#>]*\s*\**\s*(` + sectionAlt + `)\**\s*[：:]?\s*\**\s*(.*)$`)
-	boldMetaRe   = regexp.MustCompile(`^\s*[-*#>]*\s*\*\*[^*]{1,15}\*\*\s*[：:]`)
-	boldOnlyRe   = regexp.MustCompile(`^\s*[-*#>]*\s*\*\*[^*]{1,15}[：:]?\*\*\s*$`)
-	headerRe     = regexp.MustCompile(`^\s*#{1,2}\s+\S`)
-	fenceRe      = regexp.MustCompile(`^\s*` + "`" + `{3,}`)
-	numberLineRe = regexp.MustCompile(`^\s*(?:\d+[.、)）]|[-*•])\s*(.*)$`)
-	parenRe      = regexp.MustCompile(`[（(][^（）()]*[）)]`)
-	spacesRe     = regexp.MustCompile(`\s{2,}`)
-	exampleRe    = regexp.MustCompile(`(如|例如|比如).*$`)
+	sectionOrder = []string{
+		"风险概述", "概述", "影响与危害", "风险来源", "根因分析", "原因分析",
+		"影响", "受影响范围", "修复建议", "整改建议", "加固建议", "测试过程",
+		"复现步骤", "PoC", "POC", "poc", "证据", "前置条件", "结果",
+		"关联流量证据", "截图说明",
+	}
+	sectionMap = map[string]string{
+		"风险概述": "overview", "概述": "overview",
+		"影响与危害": "extra", "风险来源": "root", "根因分析": "root",
+		"原因分析": "root", "影响": "extra", "受影响范围": "extra",
+		"修复建议": "fix", "整改建议": "fix", "加固建议": "fix",
+		"测试过程": "repro", "复现步骤": "repro", "PoC": "repro", "POC": "repro", "poc": "repro",
+		"证据": "repro", "前置条件": "repro", "结果": "repro",
+		"关联流量证据": "repro", "截图说明": "repro",
+	}
 )
 
-// sentenceCutRe / splitSentences 不能用 lookbehind 正则实现：Go 的 regexp
-// (RE2) 不支持 `(?<=…)`，MustCompile 会在包初始化时直接 panic，所以句边界
-// 拆分改为手写扫描。
-func sentenceCutRe(s string) []string { return splitAfter(s, "。；;") }
+var (
+	labelRe     = regexp.MustCompile(`(?i)^\s*[-*#>]*\s*\**\s*(` + strings.Join(sectionOrder, "|") + `)\**\s*[：:]?\s*\**\s*(.*)$`)
+	boldMetaRe  = regexp.MustCompile(`^\s*[-*#>]*\s*\*\*[^*]{1,15}\*\*\s*[：:]`)
+	boldOnlyRe  = regexp.MustCompile(`^\s*[-*#>]*\s*\*\*[^*]{1,15}[：:]?\*\*\s*$`)
+	headerRe    = regexp.MustCompile(`^\s*#{1,2}\s+\S`)
+	h1Re        = regexp.MustCompile(`^\s*#\s`)
+	fenceRe     = regexp.MustCompile(`^\s*` + "`" + `{3,}`)
+	separatorRe = regexp.MustCompile(`^(?:-{3,}|\*{3,}|={3,})$`)
+
+	// squeeze_line
+	squeezeMarkerRe = regexp.MustCompile(`^(\s*(?:\d+[.、)）]|[-*•])\s*)(.*)$`)
+	parenRe         = regexp.MustCompile(`[（(][^（）()]*[）)]`)
+	spacesRe        = regexp.MustCompile(`\s{2,}`)
+	exampleRe       = regexp.MustCompile(`(如|例如|比如).*$`)
+	firstClauseEnd  = "。；;"
+
+	// condense
+	mdHeadingRe  = regexp.MustCompile(`(?m)^#{1,6}\s*`)
+	mdBoldRe     = regexp.MustCompile(`(?s)\*\*(.+?)\*\*`)
+	mdBacktickRe = regexp.MustCompile("`{1,3}([^`]*?)`{1,3}")
+	mdBulletRe   = regexp.MustCompile(`(?m)^[\s\\]*[-*•]\s+`)
+	mdNumberRe   = regexp.MustCompile(`(?m)^[\s\\]*\d+[.、)）]\s*`)
+	mdQuoteRe    = regexp.MustCompile(`(?m)^>\s?`)
+	mdSpacesRe   = regexp.MustCompile(`[ \t]+`)
+	mdBlankRe    = regexp.MustCompile(`\n{3,}`)
+	paraSplitRe  = regexp.MustCompile(`\n\s*\n`)
+
+	// optimize_keep_format: headings are lines matching ^\s*#{1,6}\s
+	anyHeadingRe = regexp.MustCompile(`^\s*#{1,6}\s`)
+
+	// plain_text / build_remark
+	mdItalicRe     = regexp.MustCompile(`\*([^*]+)\*`)
+	plainHeadingRe = regexp.MustCompile(`^\s*#{1,6}\s+(.+?)\s*$`)
+	bracketLineRe  = regexp.MustCompile(`^【.*】$`)
+	pocHeadingRe   = regexp.MustCompile(`(?i)poc`)
+	mdAnyHeadingRe = regexp.MustCompile(`^(#{1,6})\s+(.*)$`)
+)
+
+// ReportSections splits one finding's markdown report into the skill's buckets
+// (overview / root / fix / repro / extra). It ports parse_vuln_md's section
+// loop with these exact behaviors:
+//   - lines before the first label belong to overview;
+//   - `## 概述` / `## 根因分析` / `## PoC` ... headings ARE labels;
+//   - PoC/repro headings are kept as a marker line (`\n## <label>\n`) so that
+//     remark extraction can find the PoC chapter again;
+//   - code fences stay inside the section that was active when they opened,
+//     and their contents are never treated as labels;
+//   - `---` / `***` / `===` rules are dropped, `# ` document titles dropped,
+//     bold metadata lines (`- **类别**：…`) dropped.
+func ReportSections(report string) (overview, root, fix, repro, extra string) {
+	var sec [5]strings.Builder
+	index := map[string]int{"overview": 0, "root": 1, "fix": 2, "repro": 3, "extra": 4}
+	last := "overview"
+	inFence := false
+	add := func(bucket, text string) {
+		sec[index[bucket]].WriteString(text)
+	}
+	for _, line := range strings.Split(report, "\n") {
+		stripped := strings.Trim(strings.TrimSpace(line), "\\")
+		if fenceRe.MatchString(line) {
+			inFence = !inFence
+			add(last, "```\n")
+			continue
+		}
+		if separatorRe.MatchString(stripped) {
+			continue
+		}
+		if stripped == "" {
+			if !strings.HasSuffix(sec[index[last]].String(), "\n\n") {
+				add(last, "\n")
+			}
+			continue
+		}
+		if inFence {
+			add(last, stripped+"\n")
+			continue
+		}
+		if lm := labelRe.FindStringSubmatch(line); lm != nil {
+			label := strings.TrimSpace(lm[1])
+			key, ok := sectionMap[label]
+			if !ok {
+				continue
+			}
+			if key == "repro" && strings.HasPrefix(strings.TrimLeft(line, " \t"), "#") {
+				add(key, "\n## "+label+"\n")
+			}
+			add(key, strings.TrimSpace(lm[2])+"\n")
+			last = key
+			continue
+		}
+		if boldMetaRe.MatchString(line) || boldOnlyRe.MatchString(line) {
+			continue
+		}
+		if headerRe.MatchString(line) {
+			if h1Re.MatchString(line) {
+				continue
+			}
+			add(last, "\n"+stripped+"\n")
+			continue
+		}
+		add(last, stripped+"\n")
+	}
+	overview = strings.TrimSpace(sec[0].String())
+	root = strings.TrimSpace(sec[1].String())
+	fix = strings.TrimSpace(sec[2].String())
+	repro = strings.TrimSpace(sec[3].String())
+	extra = strings.TrimSpace(sec[4].String())
+	return
+}
 
 // splitAfter 在 enders 中任一字符之后切开，段尾保留该切点字符，与原
 // `(?<=[…])` Split 语义一致；连续切点会像原实现一样产生空段。
@@ -68,102 +180,29 @@ func splitAfter(s, enders string) []string {
 	return parts
 }
 
-func sectionBucket(label string) string {
-	switch label {
-	case "风险概述", "概述":
-		return "overview"
-	case "根因分析", "原因分析", "风险来源":
-		return "root"
-	case "修复建议", "整改建议", "加固建议":
-		return "fix"
-	case "影响与危害", "影响", "受影响范围":
-		return "extra"
-	default:
-		return "repro"
-	}
-}
-
-// ReportSections splits a finding's markdown report into overview / root / fix
-// / repro buckets. Code-fence contents are never treated as section labels.
-func ReportSections(report string) (overview, root, fix, repro, extra string) {
-	var (
-		ov, rt, fx, rp, ex []string
-		bucket             = ""
-		inFence            = false
-	)
-	for _, line := range strings.Split(report, "\n") {
-		if fenceRe.MatchString(line) {
-			inFence = !inFence
-			if bucket == "repro" {
-				rp = append(rp, line)
-			}
-			continue
-		}
-		if inFence {
-			if bucket == "repro" {
-				rp = append(rp, line)
-			}
-			continue
-		}
-		if m := labelRe.FindStringSubmatch(line); m != nil && !boldMetaRe.MatchString(line) && !boldOnlyRe.MatchString(line) && !headerRe.MatchString(line) {
-			bucket = sectionBucket(m[1])
-			rest := strings.TrimSpace(m[2])
-			if rest != "" {
-				appendBucket(&ov, &rt, &fx, &rp, &ex, bucket, rest)
-			}
-			continue
-		}
-		if bucket != "" {
-			appendBucket(&ov, &rt, &fx, &rp, &ex, bucket, line)
-		}
-	}
-	overview = strings.TrimSpace(strings.Join(ov, "\n"))
-	root = strings.TrimSpace(strings.Join(rt, "\n"))
-	fix = strings.TrimSpace(strings.Join(fx, "\n"))
-	repro = strings.TrimSpace(strings.Join(rp, "\n"))
-	extra = strings.TrimSpace(strings.Join(ex, "\n"))
-	return
-}
-
-func appendBucket(ov, rt, fx, rp, ex *[]string, bucket, line string) {
-	switch bucket {
-	case "overview":
-		*ov = append(*ov, line)
-	case "root":
-		*rt = append(*rt, line)
-	case "fix":
-		*fx = append(*fx, line)
-	case "repro":
-		*rp = append(*rp, line)
-	default:
-		*ex = append(*ex, line)
-	}
-}
-
-// SqueezeLine compresses one narration line: drops parenthetical asides, keeps
-// the first sentence, and strips examples when still too long. List markers
-// are preserved.
+// SqueezeLine ports squeeze_line: keeps leading list/number markers, drops
+// parenthetical asides, keeps only the first clause, and strips examples when
+// the result is still longer than 80 chars.
 func SqueezeLine(line string) string {
 	marker, body := "", line
-	if m := numberLineRe.FindStringSubmatch(line); m != nil {
-		// TrimSpace 而非 TrimSuffix：剥括号后 marker 与正文之间会残留双空格，
-		// 会白白吃掉预算。
-		marker = strings.TrimSpace(line[:len(line)-len(m[1])])
-		body = m[1]
+	if m := squeezeMarkerRe.FindStringSubmatch(line); m != nil {
+		marker, body = m[1], m[2]
 	}
 	body = parenRe.ReplaceAllString(body, "")
 	body = spacesRe.ReplaceAllString(body, " ")
 	body = strings.TrimSpace(body)
-	parts := sentenceCutRe(body)
-	short := ""
+	parts := splitAfter(body, firstClauseEnd)
+	short := body
 	if len(parts) > 0 {
 		short = strings.TrimSpace(parts[0])
 	}
-	if len([]rune(short)) > 80 {
+	if runeLen(short) > 80 {
 		short = strings.TrimSpace(exampleRe.ReplaceAllString(short, ""))
 	}
-	out := strings.TrimSpace(marker + " " + short)
-	return out
+	if short != "" {
+		return strings.TrimSpace(marker + short)
+	}
+	return strings.TrimSpace(marker)
 }
 
 // FitLines keeps the original formatting and trims to limit on line/sentence
@@ -185,10 +224,10 @@ func FitLines(text string, limit int) string {
 			used += runeLen(line) + 1
 			continue
 		}
-		remain := limit - 3 - used
+		remain := limit - 2 - used
 		if remain >= 40 {
 			tail := ""
-			for _, sen := range splitSentences(line) {
+			for _, sen := range splitAfter(line, "。！？；;.!?") {
 				if runeLen(tail)+runeLen(sen) > remain {
 					break
 				}
@@ -215,8 +254,8 @@ func FitLines(text string, limit int) string {
 	return joined
 }
 
-// OptimizeKeepFormat keeps headings verbatim, squeezes narration lines, and
-// drops tail items only when squeezing was not enough.
+// OptimizeKeepFormat ports optimize_keep_format: headings verbatim, narration
+// lines squeezed, tail items dropped only when squeezing was not enough.
 func OptimizeKeepFormat(text string, limit int) string {
 	var lines []string
 	for _, l := range strings.Split(text, "\n") {
@@ -236,7 +275,7 @@ func OptimizeKeepFormat(text string, limit int) string {
 	}
 	slim := make([]string, 0, len(lines))
 	for _, l := range lines {
-		if headerRe.MatchString(l) || fenceRe.MatchString(l) {
+		if anyHeadingRe.MatchString(l) {
 			slim = append(slim, l)
 			continue
 		}
@@ -265,9 +304,9 @@ func OptimizeKeepFormat(text string, limit int) string {
 	return joined
 }
 
-// BuildSolution renders issueSolution with the two-section structure intact.
-// When both sections do not fit, root keeps 45% of the budget and the rest
-// goes to the fix section; content is condensed, never hard-cut mid-sentence.
+// BuildSolution ports build_solution: root cause + fix sections rendered with
+// their headings; when both don't fit root keeps 45% of the budget and the rest
+// goes to fix; content is condensed, never hard-cut mid-sentence.
 func BuildSolution(root, fix, extra string, limit int) string {
 	root, fix, extra = strings.TrimSpace(root), strings.TrimSpace(fix), strings.TrimSpace(extra)
 	rootBlock := ""
@@ -294,11 +333,7 @@ func BuildSolution(root, fix, extra string, limit int) string {
 		return full
 	}
 	rootFit := OptimizeKeepFormat(rootBlock, limit*45/100)
-	fixBudget := limit - runeLen(rootFit) - 3
-	if fixBudget < 40 {
-		fixBudget = 40
-	}
-	fixFit := OptimizeKeepFormat(fixBlock, fixBudget)
+	fixFit := OptimizeKeepFormat(fixBlock, limit-runeLen(rootFit)-3)
 	parts := make([]string, 0, 2)
 	if rootFit != "" {
 		parts = append(parts, rootFit)
@@ -309,21 +344,21 @@ func BuildSolution(root, fix, extra string, limit int) string {
 	return strings.Join(parts, "\n\n")
 }
 
-// Condense flattens markdown decorations and trims to limit on paragraph or
-// sentence boundaries with an ellipsis suffix.
+// Condense ports condense: flattens markdown decoration and trims to limit on
+// paragraph / sentence boundaries with an ellipsis suffix.
 func Condense(text string, limit int) string {
 	if strings.TrimSpace(text) == "" {
 		return ""
 	}
 	text = strings.TrimSpace(text)
-	text = regexp.MustCompile(`(?m)^#{1,6}\s*`).ReplaceAllString(text, "")
-	text = regexp.MustCompile(`(?s)\*\*(.+?)\*\*`).ReplaceAllString(text, "$1")
-	text = regexp.MustCompile("`{1,3}([^`]*?)`{1,3}").ReplaceAllString(text, "$1")
-	text = regexp.MustCompile(`(?m)^[\s\\]*[-*•]\s+`).ReplaceAllString(text, "")
-	text = regexp.MustCompile(`(?m)^[\s\\]*\d+[.、)）]\s*`).ReplaceAllString(text, "")
-	text = regexp.MustCompile(`(?m)^>\s?`).ReplaceAllString(text, "")
-	text = regexp.MustCompile(`[ \t]+`).ReplaceAllString(text, " ")
-	text = regexp.MustCompile(`\n{3,}`).ReplaceAllString(text, "\n\n")
+	text = mdHeadingRe.ReplaceAllString(text, "")
+	text = mdBoldRe.ReplaceAllString(text, "$1")
+	text = mdBacktickRe.ReplaceAllString(text, "$1")
+	text = mdBulletRe.ReplaceAllString(text, "")
+	text = mdNumberRe.ReplaceAllString(text, "")
+	text = mdQuoteRe.ReplaceAllString(text, "")
+	text = mdSpacesRe.ReplaceAllString(text, " ")
+	text = mdBlankRe.ReplaceAllString(text, "\n\n")
 	text = strings.TrimSpace(text)
 	if runeLen(text) <= limit {
 		return text
@@ -331,7 +366,7 @@ func Condense(text string, limit int) string {
 	budget := limit - 4
 	var kept []string
 	used := 0
-	for _, p := range regexp.MustCompile(`\n\s*\n`).Split(text, -1) {
+	for _, p := range paraSplitRe.Split(text, -1) {
 		p = strings.TrimSpace(p)
 		if p == "" {
 			continue
@@ -344,7 +379,7 @@ func Condense(text string, limit int) string {
 		remain := budget - used - 1
 		if remain >= 60 {
 			tail := ""
-			for _, s := range splitSentences(p) {
+			for _, s := range splitAfter(p, "。！？.!?\n") {
 				if runeLen(tail)+runeLen(s) > remain {
 					break
 				}
@@ -361,11 +396,146 @@ func Condense(text string, limit int) string {
 	return out + "……"
 }
 
-func splitSentences(s string) []string { return splitAfter(s, "。！？.!?\n") }
+// plainText ports plain_text: markdown → plain text for the platform's comment
+// box (which does not render markdown). Code fence content is kept verbatim;
+// fences become `--------` separators; headings become 【title】 on their own
+// line with blank lines around; bold/italic/backticks are stripped.
+func plainText(text string) string {
+	if strings.TrimSpace(text) == "" {
+		return ""
+	}
+	var out []string
+	inFence := false
+	for _, line := range strings.Split(strings.TrimSuffix(text, "\n"), "\n") {
+		if fenceRe.MatchString(line) {
+			inFence = !inFence
+			out = append(out, "--------")
+			continue
+		}
+		if inFence {
+			out = append(out, line)
+			continue
+		}
+		line = mdBoldRe.ReplaceAllString(line, "$1")
+		line = mdItalicRe.ReplaceAllString(line, "$1")
+		line = mdBacktickRe.ReplaceAllString(line, "$1")
+		if hm := plainHeadingRe.FindStringSubmatch(line); hm != nil {
+			out = append(out, "", "【"+hm[1]+"】", "")
+		} else {
+			out = append(out, line)
+		}
+	}
+	text = mdBlankRe.ReplaceAllString(strings.Join(out, "\n"), "\n\n")
+	return strings.TrimSpace(text) + "\n"
+}
+
+// extractPocSections ports _extract_poc_sections: keep only chapters whose
+// heading contains "poc" (case-insensitive), up to the next heading of the same
+// or higher level. `#` comments inside code fences are not headings.
+func extractPocSections(mdText string) string {
+	lines := strings.Split(mdText, "\n")
+	var out []string
+	capturing := false
+	level := 2
+	inFence := false
+	for _, line := range lines {
+		if fenceRe.MatchString(line) {
+			inFence = !inFence
+			if capturing {
+				out = append(out, line)
+			}
+			continue
+		}
+		if inFence {
+			if capturing {
+				out = append(out, line)
+			}
+			continue
+		}
+		if m := mdAnyHeadingRe.FindStringSubmatch(line); m != nil {
+			lvl := len(m[1])
+			if pocHeadingRe.MatchString(m[2]) {
+				capturing, level = true, lvl
+				out = append(out, line)
+				continue
+			}
+			if capturing && lvl <= level {
+				capturing = false
+			}
+		}
+		if capturing {
+			out = append(out, line)
+		}
+	}
+	return strings.Join(out, "\n")
+}
+
+// fixParens ports _fix_parens: remove unmatched opening brackets left behind by
+// squeezing, then trim trailing punctuation.
+func fixParens(s string) string {
+	for _, pair := range [][2]string{{"（", "）"}, {"(", ")"}} {
+		for strings.Count(s, pair[0]) > strings.Count(s, pair[1]) {
+			i := strings.LastIndex(s, pair[0])
+			if i < 0 {
+				break
+			}
+			s = s[:i] + s[i+len(pair[0]):]
+		}
+	}
+	return strings.TrimRight(s, "；;，, ")
+}
+
+// BuildRemark ports build_remark with the default REMARK_MAX budget: take only
+// the PoC chapter of the repro bucket, convert to plain text, squeeze narration
+// lines (code fences untouched), and when still over budget keep the head with
+// an omission marker.
+func BuildRemark(repro string) string { return BuildRemarkLimit(repro, MaxRemark) }
+
+// BuildRemarkLimit is BuildRemark with an explicit rune budget so callers can
+// reserve room for a push note prefix while staying inside MaxRemark.
+func BuildRemarkLimit(repro string, limit int) string {
+	pocMD := extractPocSections(repro)
+	if strings.TrimSpace(pocMD) == "" {
+		return ""
+	}
+	text := plainText(pocMD)
+	var out []string
+	inFence := false
+	for _, line := range strings.Split(strings.TrimSuffix(text, "\n"), "\n") {
+		s := strings.TrimSpace(line)
+		if s == "--------" {
+			inFence = !inFence
+			out = append(out, line)
+			continue
+		}
+		if inFence || s == "" || bracketLineRe.MatchString(s) {
+			out = append(out, line)
+			continue
+		}
+		out = append(out, fixParens(SqueezeLine(line)))
+	}
+	text = strings.TrimSpace(mdBlankRe.ReplaceAllString(strings.Join(out, "\n"), "\n\n")) + "\n"
+	if runeLen(text) <= limit {
+		return text
+	}
+	used := 0
+	var kept []string
+	for _, line := range strings.Split(strings.TrimSuffix(text, "\n"), "\n") {
+		if used+runeLen(line)+1 > limit-30 {
+			break
+		}
+		kept = append(kept, line)
+		used += runeLen(line) + 1
+	}
+	return strings.Join(kept, "\n") + "\n……（后续内容略，详见原始报告）……\n"
+}
 
 func runeLen(s string) int { return len([]rune(s)) }
 
 func truncate(s string, limit int) string {
+	if limit <= 0 {
+		return ""
+	}
 	r := []rune(s)
 	if len(r) <= limit {
 		return s
