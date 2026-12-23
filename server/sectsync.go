@@ -91,7 +91,6 @@ func (s *Server) sectsyncGetConfig(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{
 		"enabled":     cfg.Enabled,
 		"base_url":    cfg.BaseURL,
-		"user_id":     cfg.UserID,
 		"mode":        cfg.Mode,
 		"token_set":   cfg.Token != "",
 		"token_mask":  sectsyncTokenMask(cfg.Token),
@@ -111,7 +110,6 @@ func (s *Server) sectsyncPutConfig(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Enabled *bool   `json:"enabled"`
 		BaseURL *string `json:"base_url"`
-		UserID  *string `json:"user_id"`
 		Mode    *string `json:"mode"`
 		Token   *string `json:"token"`
 		APIKey  *string `json:"api_key"`
@@ -130,9 +128,6 @@ func (s *Server) sectsyncPutConfig(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.BaseURL != nil {
 		cfg.BaseURL = strings.TrimSpace(*req.BaseURL)
-	}
-	if req.UserID != nil {
-		cfg.UserID = strings.TrimSpace(*req.UserID)
 	}
 	if req.Mode != nil {
 		mode := strings.TrimSpace(*req.Mode)
@@ -169,7 +164,8 @@ func (s *Server) sectsyncPutConfig(w http.ResponseWriter, r *http.Request) {
 }
 
 // POST /api/sectsync/test — 连通性测试。请求体可临时覆盖 token/base_url/
-// user_id，便于在正式保存前先试一次；缺省取已存配置。
+// user_id，便于在正式保存前先试一次；缺省取已存配置。工号是任务级的，
+// 测试时必须显式传（全局不再存工号）。
 func (s *Server) sectsyncTest(w http.ResponseWriter, r *http.Request) {
 	pg := s.pg(w)
 	if pg == nil {
@@ -198,9 +194,15 @@ func (s *Server) sectsyncTest(w http.ResponseWriter, r *http.Request) {
 	if req.BaseURL != nil && strings.TrimSpace(*req.BaseURL) != "" {
 		cfg.BaseURL = strings.TrimSpace(*req.BaseURL)
 	}
-	if req.UserID != nil && strings.TrimSpace(*req.UserID) != "" {
-		cfg.UserID = strings.TrimSpace(*req.UserID)
+	userID := ""
+	if req.UserID != nil {
+		userID = strings.TrimSpace(*req.UserID)
 	}
+	if userID == "" {
+		writeErr(w, 400, "请提供工号（user_id）")
+		return
+	}
+	cfg.UserID = userID
 	if cfg.Token == "" {
 		writeErr(w, 400, "尚未配置 SECTS token")
 		return
@@ -270,6 +272,13 @@ func (s *Server) sectsyncPush(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 404, "任务不存在或已删除")
 		return
 	}
+	// 工号是任务级的：工单处理对象 = 该任务域名的负责人，不同任务不同。
+	// 未设置时直接拒绝，而不是静默用某个默认值——推给错人比不推更糟。
+	if strings.TrimSpace(task.SectsyncUserID) == "" {
+		writeErr(w, 400, "尚未设置本任务的负责人工号，请先在「漏洞推送」页填写")
+		return
+	}
+	cfg.UserID = strings.TrimSpace(task.SectsyncUserID)
 
 	findings, err := s.sectsyncCollectFindings(r.Context(), pg, req.TaskID, req.FindingIDs)
 	if err != nil {

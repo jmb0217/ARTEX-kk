@@ -1762,3 +1762,12 @@ CREATE TABLE IF NOT EXISTS sectsync_orders (
 );
 CREATE INDEX IF NOT EXISTS idx_sects_orders_task ON sectsync_orders(task_id, id DESC);
 CREATE INDEX IF NOT EXISTS idx_sects_orders_created ON sectsync_orders(created_at DESC);
+
+-- =====================================================================
+-- SECTS 工单集成：任务级负责人工号
+--   工单的处理对象（principalId）按任务确定——每个任务的漏洞推给该任务
+--   域名的负责人，不同任务负责人不同。工号是 SECTS getPrincipalInfoById
+--   的 userId 入参，推送时据此反查姓名填入 systemPrincipalName。
+--   空串 = 该任务未设置负责人，推送时要求先填写。
+-- =====================================================================
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS sectsync_user_id TEXT NOT NULL DEFAULT '';

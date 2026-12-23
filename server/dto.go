@@ -78,6 +78,7 @@ type TaskDTO struct {
 	NoResultMinFindings int    `json:"no_result_min_findings"`
 	NoResultMinSeverity string `json:"no_result_min_severity"`
 	StopReason          string `json:"stop_reason"`
+	SectsyncUserID      string `json:"sectsync_user_id"`
 	ProxyRoute *TaskProxyRouteDTO `json:"proxy_route,omitempty"`
 }
 
@@ -187,6 +188,7 @@ func taskDTO(t *Task, status string) TaskDTO {
 		NoResultMinFindings: t.NoResultMinFindings,
 		NoResultMinSeverity: t.NoResultMinSeverity,
 		StopReason:          lifecycle.StopReason,
+		SectsyncUserID:      lifecycle.SectsyncUserID,
 	}
 }
 

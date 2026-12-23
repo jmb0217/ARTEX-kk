@@ -648,7 +648,15 @@ export const api = {
   taskCategories: () => get<{ categories: TaskCategory[] }>("/task-categories").then((r) => arr(r.categories)),
   updateTask: (
     id: string,
-    input: { name?: string; pinned?: boolean; remark?: string; share_global_assets?: boolean; worker_count?: number },
+    input: {
+      name?: string;
+      pinned?: boolean;
+      remark?: string;
+      share_global_assets?: boolean;
+      worker_count?: number;
+      // SECTS 工单负责人工号（任务级）；空串=清除。
+      sectsync_user_id?: string;
+    },
   ) => patch<Task>(`/tasks/${id}`, input),
   renameTask: (id: string, name: string) => patch<Task>(`/tasks/${id}`, { name }),
   pinTask: (id: string, pinned: boolean) => patch<Task>(`/tasks/${id}`, { pinned }),
@@ -1795,22 +1803,22 @@ export const api = {
     get<{
       enabled: boolean;
       base_url: string;
-      user_id: string;
       mode: string;
       token_set: boolean;
       token_mask: string;
       has_api_key: boolean;
     }>("/sectsync/config"),
-  // token / api_key 缺省或留空 = 保持后端已存的值不变。
+  // token / api_key 缺省或留空 = 保持后端已存的值不变。工号是任务级的，不在此配置里。
   sectsyncSaveConfig: (body: {
     enabled: boolean;
     base_url: string;
-    user_id: string;
     mode: string;
     token?: string;
     api_key?: string;
-  }) => put<{ enabled: boolean; base_url: string; user_id: string; mode: string }>("/sectsync/config", body),
-  sectsyncTest: () => post<{ ok: boolean; user_name: string }>("/sectsync/test", {}),
+  }) => put<{ enabled: boolean; base_url: string; mode: string }>("/sectsync/config", body),
+  // 连通性测试必须带工号（任务级负责人，全局不再存）。
+  sectsyncTest: (userId: string) =>
+    post<{ ok: boolean; user_name: string }>("/sectsync/test", { user_id: userId }),
   // task_id / finding_ids 必须是 number：后端结构体是 int64/[]int64，
   // 传字符串会让 json 解码直接失败（400 请求格式错误），推送根本进不了业务逻辑。
   sectsyncPush: (body: { task_id: number; finding_ids?: number[]; notes?: string; priority?: string }) =>

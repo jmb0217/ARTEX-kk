@@ -8,6 +8,8 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import {
   Dialog,
   DialogContent,
@@ -47,6 +49,11 @@ export function SectsyncTab({ taskId }: { taskId: string }) {
   const [verifyingId, setVerifyingId] = React.useState<number | null>(null);
   const [notes, setNotes] = React.useState("");
   const [dialogOpen, setDialogOpen] = React.useState(false);
+  // 任务级负责人工号（SECTS principalId）；空=未设置，推送会被后端拒绝。
+  const [userId, setUserId] = React.useState("");
+  const [userIdDirty, setUserIdDirty] = React.useState(false);
+  const [savingUserId, setSavingUserId] = React.useState(false);
+  const [testingConn, setTestingConn] = React.useState(false);
 
   const pushable = React.useMemo(() => findings.filter((f) => !EXCLUDED_STATUSES.has(f.status)), [findings]);
 
@@ -74,7 +81,51 @@ export function SectsyncTab({ taskId }: { taskId: string }) {
       .sectsyncConfig()
       .then((c) => setConfigReady(!!c.enabled && !!c.token_set))
       .catch(() => setConfigReady(false));
-  }, [loadFindings, loadOrders]);
+    // 回显任务已存的负责人工号；用户编辑后不再被覆盖。
+    api
+      .task(taskId)
+      .then((t) => {
+        if (!userIdDirty) setUserId(t.sectsync_user_id ?? "");
+      })
+      .catch(() => undefined); // 任务接口失败不阻塞：工号区留空由用户自行填写。
+  }, [taskId, loadFindings, loadOrders, userIdDirty]);
+
+  const saveUserId = async (): Promise<boolean> => {
+    const uid = userId.trim();
+    if (uid && !/^[0-9]+$/.test(uid)) {
+      toast.error(ui("sectsync.userIdInvalid"));
+      return false;
+    }
+    setSavingUserId(true);
+    try {
+      await api.updateTask(taskId, { sectsync_user_id: uid });
+      setUserIdDirty(false);
+      if (uid) toast.success(ui("sectsync.userIdSaved"));
+      return true;
+    } catch (e) {
+      toast.error(liveUI("sectsync.userIdSaveFailed", { message: (e as Error).message }));
+      return false;
+    } finally {
+      setSavingUserId(false);
+    }
+  };
+
+  const testConn = async () => {
+    const uid = userId.trim();
+    if (!uid) {
+      toast.error(ui("sectsync.userIdRequired"));
+      return;
+    }
+    setTestingConn(true);
+    try {
+      const r = await api.sectsyncTest(uid);
+      toast.success(liveUI("sectsync.testOk", { name: r.user_name || "-" }));
+    } catch (e) {
+      toast.error(liveUI("sectsync.testFailed", { message: (e as Error).message }));
+    } finally {
+      setTestingConn(false);
+    }
+  };
 
   const toggle = (id: string) => {
     setSelected((prev) => {
@@ -86,6 +137,15 @@ export function SectsyncTab({ taskId }: { taskId: string }) {
   };
 
   const push = async () => {
+    // 工号未保存时先落库再推：后端以任务表里的工号建单，避免推给错人。
+    if (userIdDirty) {
+      const ok = await saveUserId();
+      if (!ok) return;
+    }
+    if (!userId.trim()) {
+      toast.error(ui("sectsync.userIdRequired"));
+      return;
+    }
     setPushing(true);
     try {
       const ids = selected.size > 0 ? Array.from(selected, Number) : undefined;
@@ -164,9 +224,35 @@ export function SectsyncTab({ taskId }: { taskId: string }) {
             </Dialog>
           </div>
         </CardHeader>
-        <CardContent>
+        <CardContent className="space-y-3">
+          {/* 任务级负责人工号：工单处理对象，推送前必须设置。 */}
+          <div className="flex flex-wrap items-end gap-2">
+            <div className="w-56 space-y-1.5">
+              <Label htmlFor="sectsync-task-userid">{ui("sectsync.userId")}</Label>
+              <Input
+                id="sectsync-task-userid"
+                placeholder="23001056"
+                value={userId}
+                onChange={(e) => {
+                  setUserId(e.target.value);
+                  setUserIdDirty(true);
+                }}
+              />
+            </div>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={!userIdDirty || savingUserId}
+              onClick={saveUserId}
+            >
+              {savingUserId ? ui("sectsync.saving") : ui("sectsync.saveUserId")}
+            </Button>
+            <Button variant="outline" size="sm" disabled={testingConn || !userId.trim()} onClick={testConn}>
+              {testingConn ? ui("sectsync.testing") : ui("sectsync.test")}
+            </Button>
+          </div>
           {configReady === false && (
-            <p className="mb-3 text-xs text-muted-foreground">{ui("sectsync.configMissing")}</p>
+            <p className="text-xs text-muted-foreground">{ui("sectsync.configMissing")}</p>
           )}
           {loadingFindings && <p className="text-muted-foreground text-sm">{ui("sectsync.loadingOrders")}</p>}
           {!loadingFindings && pushable.length === 0 && (

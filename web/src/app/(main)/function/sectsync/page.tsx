@@ -37,10 +37,10 @@ import type { SectsyncOrderItem as SectsyncOrder } from "@/lib/api";
 import type { Task } from "@/lib/types";
 
 // /api/sectsync/* 的响应契约。token 只回传脱敏掩码，明文永远不离开后端。
+// 工号是任务级的（见任务详情「漏洞推送」标签页），全局配置里没有。
 type SectsyncConfig = {
   enabled: boolean;
   base_url: string;
-  user_id: string;
   mode: string;
   token_set: boolean;
   token_mask: string;
@@ -81,13 +81,11 @@ function SettingsCard() {
 
   const [config, setConfig] = React.useState<SectsyncConfig | null>(null);
   const [baseUrl, setBaseUrl] = React.useState("");
-  const [userId, setUserId] = React.useState("");
   const [token, setToken] = React.useState("");
   const [enabled, setEnabled] = React.useState(false);
   // 模式取值必须与后端一致（仅接受 page/api），界面文案称「页面 Token」。
   const [mode, setMode] = React.useState("page");
   const [saving, setSaving] = React.useState(false);
-  const [testing, setTesting] = React.useState(false);
 
   React.useEffect(() => {
     api
@@ -95,7 +93,6 @@ function SettingsCard() {
       .then((c) => {
         setConfig(c);
         setBaseUrl(c.base_url ?? "");
-        setUserId(c.user_id ?? "");
         setEnabled(!!c.enabled);
         // 模式选项里的后端 API 是预留闸口（待 SECTS 提供接口文档），界面只允许 JWT。
         setMode(c.mode === "api" ? "api" : "page");
@@ -110,7 +107,6 @@ function SettingsCard() {
       await api.sectsyncSaveConfig({
         enabled,
         base_url: baseUrl.trim(),
-        user_id: userId.trim(),
         mode,
         token: token.trim(),
       });
@@ -125,38 +121,20 @@ function SettingsCard() {
     }
   };
 
-  const test = async () => {
-    setTesting(true);
-    try {
-      const r = await api.sectsyncTest();
-      toast.success(liveUI("sectsync.testOk", { name: r.user_name || "-" }));
-    } catch (e) {
-      toast.error(liveUI("sectsync.testFailed", { message: (e as Error).message }));
-    } finally {
-      setTesting(false);
-    }
-  };
-
   return (
     <Card>
       <CardHeader>
         <CardTitle className="text-base">{ui("sectsync.configTitle")}</CardTitle>
       </CardHeader>
       <CardContent className="space-y-4">
-        <div className="grid gap-3 md:grid-cols-2">
-          <div className="space-y-1.5">
-            <Label htmlFor="sectsync-base-url">{ui("sectsync.baseUrl")}</Label>
-            <Input
-              id="sectsync-base-url"
-              placeholder="https://sectcs.example.com"
-              value={baseUrl}
-              onChange={(e) => setBaseUrl(e.target.value)}
-            />
-          </div>
-          <div className="space-y-1.5">
-            <Label htmlFor="sectsync-user-id">{ui("sectsync.userId")}</Label>
-            <Input id="sectsync-user-id" value={userId} onChange={(e) => setUserId(e.target.value)} />
-          </div>
+        <div className="space-y-1.5">
+          <Label htmlFor="sectsync-base-url">{ui("sectsync.baseUrl")}</Label>
+          <Input
+            id="sectsync-base-url"
+            placeholder="https://sectcs.example.com"
+            value={baseUrl}
+            onChange={(e) => setBaseUrl(e.target.value)}
+          />
         </div>
         <div className="space-y-1.5">
           <Label htmlFor="sectsync-token">{ui("sectsync.token")}</Label>
@@ -201,9 +179,6 @@ function SettingsCard() {
         <div className="flex items-center gap-2">
           <Button onClick={save} disabled={saving}>
             {saving ? ui("sectsync.saving") : ui("sectsync.save")}
-          </Button>
-          <Button variant="outline" onClick={test} disabled={testing}>
-            {testing ? ui("sectsync.testing") : ui("sectsync.test")}
           </Button>
         </div>
       </CardContent>

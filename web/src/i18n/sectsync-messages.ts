@@ -84,4 +84,10 @@ export const sectsyncMessages = {
   "sectsync.configMissing": ["尚未配置 SECTS 集成，请先到「工单同步」页面完成设置", "SECTS integration is not configured yet; set it up on the Vuln order sync page first"],
   "sectsync.cancel": ["取消", "Cancel"],
   "sectsync.clearSelection": ["清空选择", "Clear selection"],
+  // ── 任务级负责人工号 ──
+  "sectsync.saveUserId": ["保存工号", "Save employee ID"],
+  "sectsync.userIdSaved": ["负责人工号已保存", "Employee ID saved"],
+  "sectsync.userIdSaveFailed": ["保存工号失败：{{message}}", "Could not save employee ID: {{message}}"],
+  "sectsync.userIdInvalid": ["工号格式无效（应为纯数字，如 23001056）", "Invalid employee ID (digits only, e.g. 23001056)"],
+  "sectsync.userIdRequired": ["请先填写并保存负责人工号", "Fill in and save the employee ID first"],
 } as const;

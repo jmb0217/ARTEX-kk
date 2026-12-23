@@ -72,6 +72,8 @@ type Task struct {
 	NoResultBaseSeconds  int64                  `json:"no_result_base_seconds"`
 	NoResultCheckedAt    int64                  `json:"no_result_checked_at,omitempty"`
 	StopReason           string                 `json:"stop_reason"`
+	// SectsyncUserID SECTS 工单负责人工号（任务级）；空=未设置。
+	SectsyncUserID       string                 `json:"sectsync_user_id"`
 	TimeoutSeconds       int                    `json:"timeout_seconds"`
 	PlanHeartbeatSeconds int                    `json:"plan_heartbeat_seconds"` // planner 心跳触发间隔(秒)
 	CoverageEnabled      bool                   `json:"coverage_enabled"`       // 资产覆盖度功能开关(创建时定,默认开)
@@ -122,6 +124,8 @@ type taskLifecycleState struct {
 	NoResultBaseSeconds int64
 	NoResultCheckedAt   int64
 	StopReason          string
+	// SectsyncUserID SECTS 工单负责人工号（任务级）。
+	SectsyncUserID      string
 	ActiveRunSeconds    int64
 	RunSegmentStartedAt int64
 	SourceTaskIDs       []int64
@@ -157,6 +161,7 @@ func (t *Task) lifecycleSnapshotLocked() taskLifecycleState {
 		FirstRunAt:          t.FirstRunAt,
 		DeadlineAt:          t.DeadlineAt,
 		NoResultBaseSeconds: t.NoResultBaseSeconds, NoResultCheckedAt: t.NoResultCheckedAt, StopReason: t.StopReason,
+		SectsyncUserID: t.SectsyncUserID,
 		ActiveRunSeconds:    t.ActiveRunSeconds,
 		RunSegmentStartedAt: t.RunSegmentStartedAt,
 		SourceTaskIDs:       append([]int64(nil), t.SourceTaskIDs...),
@@ -196,6 +201,7 @@ func (t *Task) updateLifecycle(update func(*taskLifecycleState)) {
 	t.NoResultBaseSeconds = state.NoResultBaseSeconds
 	t.NoResultCheckedAt = state.NoResultCheckedAt
 	t.StopReason = state.StopReason
+	t.SectsyncUserID = state.SectsyncUserID
 	t.ActiveRunSeconds = state.ActiveRunSeconds
 	t.RunSegmentStartedAt = state.RunSegmentStartedAt
 	t.SourceTaskIDs = append(t.SourceTaskIDs[:0], state.SourceTaskIDs...)
@@ -1336,6 +1342,7 @@ func (m *Manager) UpdateTaskMetadata(taskID string, patch pgdb.TaskPatch) (*Task
 		state.Name = updated.Name
 		state.Remark = updated.Remark
 		state.PinnedAt = unixOrZero(updated.PinnedAt)
+		state.SectsyncUserID = updated.SectsyncUserID
 	})
 	return task, nil
 }

@@ -41,6 +41,8 @@ export interface Task {
   no_result_min_findings?: number;
   no_result_min_severity?: "" | "low" | "medium" | "high" | "critical";
   stop_reason?: string;
+  // SECTS 工单负责人工号（任务级）；空=未设置。
+  sectsync_user_id?: string;
   created_at: string;
   created_unix?: number;
   completed_at?: string; // RFC3339 finish time (done/failed); "" if unfinished
