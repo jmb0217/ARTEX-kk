@@ -25,6 +25,12 @@ export const findingMessages = {
   "retestBatch.failed": ["一键复测失败：{{v0}} 个漏洞未能启动", "Batch retest failed: could not start {{v0}} retests"],
   "retestBatch.nothingEligible": ["当前筛选下没有可复测的漏洞", "No eligible findings under the current filters"],
   "retestBatch.prepareFailed": ["准备一键复测失败：{{v0}}", "Could not prepare batch retest: {{v0}}"],
+  "retests.statusFilter": ["处理状态", "Status"],
+  "retests.allStatuses": ["全部状态", "All statuses"],
+  "retests.emptyHint": [
+    "请调整危害等级、处理状态或搜索关键词。",
+    "Adjust the severity, status or search keywords.",
+  ],
   "findingDetail.remark": ["备注", "Notes"],
   "findingDetail.addRemark": ["添加备注", "Add notes"],
   "findingDetail.editRemark": ["编辑备注", "Edit notes"],

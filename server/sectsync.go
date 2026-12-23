@@ -299,6 +299,15 @@ func (s *Server) sectsyncPush(w http.ResponseWriter, r *http.Request) {
 	for _, f := range findings {
 		ids = append(ids, f.ID)
 	}
+	client := sectsync.NewClient(cfg)
+
+	// 用户名拿不到就降级用工号：这只是展示字段，不值得让整次推送失败。
+	username := cfg.UserID
+	if name, err := client.PrincipalName(ctx, cfg.UserID); err == nil && name != "" {
+		username = name
+	}
+	// 域名/负责人随记录留档：推送记录总览要显示每条工单的域名与负责人。
+	domain := s.sectsyncOrderDomain(pg, req.TaskID, findings)
 	// 半途失败续推：同一任务存在 failed/expired 且平台侧工单已建出来的记录时，
 	// 不新建工单，直接往那张单里补推。SECTS 对同名单据无冲突约束，且子单
 	// 幂等由「已推过滤」保证——续推只会带上上次没推成功的部分。
@@ -307,6 +316,17 @@ func (s *Server) sectsyncPush(w http.ResponseWriter, r *http.Request) {
 		row.FindingIDs = ids
 		row.Status = "creating"
 		row.Error = ""
+		// 续推复用平台侧已建的工单，负责人以首次建单时为准；仅补空字段
+		// （兼容升级前创建、还没留档域名/负责人的老记录）。
+		if row.Domain == "" {
+			row.Domain = domain
+		}
+		if row.PrincipalID == "" {
+			row.PrincipalID = cfg.UserID
+		}
+		if row.PrincipalName == "" {
+			row.PrincipalName = username
+		}
 		if err := pg.UpdateSectsyncOrder(ctx, row); err != nil {
 			writeErr(w, 500, "更新同步记录失败: "+err.Error())
 			return
@@ -314,23 +334,18 @@ func (s *Server) sectsyncPush(w http.ResponseWriter, r *http.Request) {
 	} else {
 		var err error
 		row, err = pg.InsertSectsyncOrder(ctx, &db.SectsyncOrder{
-			Name:       fmt.Sprintf("%s 漏洞工单 %s", sectsyncTaskDisplayName(task), time.Now().Format("0102")),
-			Status:     "creating",
-			TaskID:     &req.TaskID,
-			FindingIDs: ids,
+			Name:          fmt.Sprintf("%s 漏洞工单 %s", sectsyncTaskDisplayName(task), time.Now().Format("0102")),
+			Domain:        domain,
+			PrincipalID:   cfg.UserID,
+			PrincipalName: username,
+			Status:        "creating",
+			TaskID:        &req.TaskID,
+			FindingIDs:    ids,
 		})
 		if err != nil {
 			writeErr(w, 500, "写入同步记录失败: "+err.Error())
 			return
 		}
-	}
-
-	client := sectsync.NewClient(cfg)
-
-	// 用户名拿不到就降级用工号：这只是展示字段，不值得让整次推送失败。
-	username := cfg.UserID
-	if name, err := client.PrincipalName(ctx, cfg.UserID); err == nil && name != "" {
-		username = name
 	}
 
 	// 续推复用已有工单；只有新建路径才调 CreateOrder。
@@ -400,6 +415,127 @@ func sectsyncTaskDisplayName(t *db.Task) string {
 		return v
 	}
 	return "未命名任务"
+}
+
+// sectsyncOrderDomain 取本次推送漏洞关联资产的域名作为推送记录的「域名」：
+// 资产 domain 优先，其次 root_domain，最后 ip；多个不同值用 ", " 连接。
+// 漏洞没有关联资产（或资产已删）时退回任务的测试范围：域名优先，再看 IP 网段。
+// 只用于记录展示，查询失败返回空串，不阻塞推送。
+func (s *Server) sectsyncOrderDomain(pg *db.DB, taskID int64, findings []*db.DBFinding) string {
+	ids := make([]int64, 0)
+	seenID := map[int64]bool{}
+	for _, f := range findings {
+		for _, id := range f.AssetIDs {
+			if id > 0 && !seenID[id] {
+				seenID[id] = true
+				ids = append(ids, id)
+			}
+		}
+	}
+	if len(ids) > 0 {
+		if assets, err := pg.Assets().GetByIDs(ids); err == nil {
+			domains := make([]string, 0, 1)
+			seen := map[string]bool{}
+			for _, a := range assets {
+				d := ""
+				for _, candidate := range []string{a.Domain, a.RootDomain, a.IP} {
+					if v := strings.TrimSpace(candidate); v != "" {
+						d = v
+						break
+					}
+				}
+				if d != "" && !seen[d] {
+					seen[d] = true
+					domains = append(domains, d)
+				}
+			}
+			if len(domains) > 0 {
+				return strings.Join(domains, ", ")
+			}
+		}
+	}
+	return s.sectsyncTaskScopeDomain(pg, taskID)
+}
+
+// sectsyncTaskScopeDomain 从任务测试范围里取一个域名/IP 作为兜底：域名类范围
+// 优先，其次 IP/CIDR（去掉掩码）。taskID<=0（任务已删）返回空串。
+func (s *Server) sectsyncTaskScopeDomain(pg *db.DB, taskID int64) string {
+	if taskID <= 0 {
+		return ""
+	}
+	scopes, err := pg.Assets().ListTaskScope(taskID)
+	if err != nil {
+		return ""
+	}
+	for _, sc := range scopes {
+		if sc.Kind != "root_domain" && sc.Kind != "subdomain" {
+			continue
+		}
+		if d := strings.TrimSpace(sc.Domain); d != "" {
+			return d
+		}
+	}
+	for _, sc := range scopes {
+		if sc.Kind != "ip" && sc.Kind != "cidr" {
+			continue
+		}
+		if d := sectsyncStripCIDRMask(strings.TrimSpace(sc.Net)); d != "" {
+			return d
+		}
+	}
+	return ""
+}
+
+// sectsyncOrderDomainByFindingIDs 与 sectsyncOrderDomain 口径一致，但按
+// finding id 单条查询资产域名，不加载完整漏洞记录（列表补算用）。
+func (s *Server) sectsyncOrderDomainByFindingIDs(pg *db.DB, taskID int64, findingIDs []int64) string {
+	if len(findingIDs) > 0 {
+		if domains, err := pg.FindingAssetDomains(findingIDs); err == nil && len(domains) > 0 {
+			return strings.Join(domains, ", ")
+		}
+	}
+	return s.sectsyncTaskScopeDomain(pg, taskID)
+}
+
+// sectsyncStripCIDRMask 把 "1.2.3.4/32" 这类网段写法还原成主机地址用于展示。
+func sectsyncStripCIDRMask(net string) string {
+	if host, _, ok := strings.Cut(net, "/"); ok && host != "" {
+		return host
+	}
+	return net
+}
+
+// sectsyncEnrichOrders 给升级前的老记录补算域名与负责人工号并落库（新记录在
+// 推送时已留档，不会走这里）。姓名无历史可查，保持为空由界面显示占位。
+// 任务已删（task_id 为空）时仍可从遗留漏洞的资产补算域名。
+func (s *Server) sectsyncEnrichOrders(ctx context.Context, pg *db.DB, orders []*db.SectsyncOrder) {
+	for _, o := range orders {
+		if o.PrincipalID != "" && o.Domain != "" {
+			continue
+		}
+		taskID := int64(0)
+		if o.TaskID != nil {
+			taskID = *o.TaskID
+		}
+		changed := false
+		if o.PrincipalID == "" && taskID > 0 {
+			// 只读工号一列，不要走 GetTask 加载整份任务上下文。
+			if uid, err := pg.GetTaskSectsyncUserID(taskID); err == nil && strings.TrimSpace(uid) != "" {
+				o.PrincipalID = strings.TrimSpace(uid)
+				changed = true
+			}
+		}
+		if o.Domain == "" {
+			if d := s.sectsyncOrderDomainByFindingIDs(pg, taskID, o.FindingIDs); d != "" {
+				o.Domain = d
+				changed = true
+			}
+		}
+		if changed {
+			// 补算结果落库，下次列表直接读；已有值不覆盖。失败只影响性能，不影响返回。
+			_ = pg.BackfillSectsyncOrderMeta(ctx, o.ID, o.Domain, o.PrincipalID, o.PrincipalName)
+		}
+	}
 }
 
 // sectsyncCollectFindings 确定本次要推送的漏洞：显式给了 finding_ids 就按 id
@@ -634,7 +770,7 @@ func (s *Server) sectsyncVerify(w http.ResponseWriter, r *http.Request) {
 		row.Status = "verify_failed"
 		row.Error = fmt.Sprintf("核验未全命中：平台侧匹配 %d/%d", matched, total)
 	}
-	if err := pg.UpdateSectsyncOrder(ctx, row); err != nil {
+	if err := pg.SetSectsyncOrderVerifyResult(ctx, row.ID, row.Status, row.Error, row.VerifiedAt); err != nil {
 		writeErr(w, 500, "更新核验结果失败: "+err.Error())
 		return
 	}
@@ -672,6 +808,9 @@ func (s *Server) sectsyncListOrders(w http.ResponseWriter, r *http.Request) {
 		taskID = n
 	}
 	limit := atoiDefault(r.URL.Query().Get("limit"), 50)
+	if limit <= 0 {
+		limit = 50
+	}
 	if limit > 200 {
 		limit = 200
 	}
@@ -680,5 +819,7 @@ func (s *Server) sectsyncListOrders(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, "查询同步记录失败: "+err.Error())
 		return
 	}
-	writeJSON(w, 200, orders)
+	s.sectsyncEnrichOrders(r.Context(), pg, orders)
+	// 前端按 {orders:[...]} 解析（与其它列表接口一致）；裸数组会让列表永远为空。
+	writeJSON(w, 200, map[string]any{"orders": orders})
 }

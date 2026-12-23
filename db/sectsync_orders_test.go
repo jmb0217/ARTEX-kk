@@ -3,6 +3,7 @@ package db
 import (
 	"errors"
 	"testing"
+	"time"
 )
 
 func sectsyncDB(t *testing.T) *DB {
@@ -52,7 +53,7 @@ func TestSectsyncOrderInsertUpdateAndList(t *testing.T) {
 	}
 	second, err := d.InsertSectsyncOrder(ctx, &SectsyncOrder{
 		Name: "sectsync-test-second", Status: "creating", TaskID: &taskA,
-		FindingIDs: []int64{3},
+		FindingIDs: []int64{3}, Domain: "example.com", PrincipalID: "23001056", PrincipalName: "张三",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -64,6 +65,9 @@ func TestSectsyncOrderInsertUpdateAndList(t *testing.T) {
 	second.OrderID = "SECTS-42"
 	second.SuborderCount = 1
 	second.FindingIDs = []int64{3, 4}
+	second.Domain = "example.org"
+	second.PrincipalID = "23001057"
+	second.PrincipalName = "李四"
 	if err := d.UpdateSectsyncOrder(ctx, second); err != nil {
 		t.Fatal(err)
 	}
@@ -72,7 +76,8 @@ func TestSectsyncOrderInsertUpdateAndList(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got.Status != "synced" || got.OrderID != "SECTS-42" || got.SuborderCount != 1 ||
-		len(got.FindingIDs) != 2 || got.FindingIDs[1] != 4 || !got.CreatedAt.Equal(created) {
+		len(got.FindingIDs) != 2 || got.FindingIDs[1] != 4 || !got.CreatedAt.Equal(created) ||
+		got.Domain != "example.org" || got.PrincipalID != "23001057" || got.PrincipalName != "李四" {
 		t.Fatalf("update not persisted: %+v", got)
 	}
 	if err := d.UpdateSectsyncOrder(ctx, &SectsyncOrder{ID: 0, Name: "sectsync-test-ghost", Status: "synced"}); !errors.Is(err, ErrSectsyncOrderNotFound) {
@@ -117,5 +122,47 @@ func TestSectsyncOrderInsertUpdateAndList(t *testing.T) {
 	}
 	if kept.TaskID == nil || *kept.TaskID != oid || kept.Name != "sectsync-test-first" {
 		t.Fatalf("task deletion lost the sync record: %+v", kept)
+	}
+}
+
+func TestSectsyncOrderBackfillAndVerifyResult(t *testing.T) {
+	d := sectsyncDB(t)
+	ctx := t.Context()
+	oid := int64(99)
+	row, err := d.InsertSectsyncOrder(ctx, &SectsyncOrder{
+		Name: "sectsync-test-backfill", Status: "failed", TaskID: &oid,
+		FindingIDs: []int64{1}, OrderID: "SECTS-99",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 补算只填空字段，已有值不覆盖。
+	if err := d.BackfillSectsyncOrderMeta(ctx, row.ID, "a.example.com", "23001056", "张三"); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.BackfillSectsyncOrderMeta(ctx, row.ID, "other.example.com", "99999999", "李四"); err != nil {
+		t.Fatal(err)
+	}
+	got, err := d.GetSectsyncOrder(ctx, row.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Domain != "a.example.com" || got.PrincipalID != "23001056" || got.PrincipalName != "张三" {
+		t.Fatalf("backfill overwrote or missed fields: %+v", got)
+	}
+	// 核验结果只改状态/错误/校验时间，不动留档字段。
+	now := time.Now()
+	if err := d.SetSectsyncOrderVerifyResult(ctx, got.ID, "synced", "", &now); err != nil {
+		t.Fatal(err)
+	}
+	after, err := d.GetSectsyncOrder(ctx, got.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.Status != "synced" || after.VerifiedAt == nil || after.Domain != "a.example.com" || after.PrincipalID != "23001056" {
+		t.Fatalf("verify result clobbered fields: %+v", after)
+	}
+	if err := d.SetSectsyncOrderVerifyResult(ctx, got.ID, "bogus", "", nil); err == nil {
+		t.Fatal("invalid verify status accepted")
 	}
 }

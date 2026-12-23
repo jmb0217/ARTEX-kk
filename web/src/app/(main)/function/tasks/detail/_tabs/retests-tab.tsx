@@ -25,7 +25,7 @@ import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle }
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
 import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
-import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger } from "@/components/ui/select";
+import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
@@ -66,10 +66,12 @@ export function RetestsTab({ taskId }: { taskId: string }) {
   const { t } = useTranslation();
   const [page, setPage] = React.useState(1);
   const [severity, setSeverity] = React.useState<"all" | Severity>("all");
+  // 处理状态与危害等级相互独立：可单独筛，也可叠加成联合条件。
+  const [status, setStatus] = React.useState<"all" | FindingStatus>("all");
   const [search, setSearch] = React.useState("");
   const [query, setQuery] = React.useState("");
   const [data, setData] = React.useState<
-    (FindingsPage & { taskId: string; severity: "all" | Severity; query: string }) | null
+    (FindingsPage & { taskId: string; severity: "all" | Severity; status: "all" | FindingStatus; query: string }) | null
   >(null);
   const [selectedId, setSelectedId] = React.useState("");
   const [error, setError] = React.useState("");
@@ -89,7 +91,7 @@ export function RetestsTab({ taskId }: { taskId: string }) {
   // biome-ignore lint/correctness/useExhaustiveDependencies: Filter changes restart pagination.
   React.useEffect(() => {
     setPage(1);
-  }, [severity, query]);
+  }, [severity, status, query]);
 
   // Only this task's own findings, including those without graph nodes.
   // Fetch history only for the selection, and wait for each poll to finish.
@@ -103,6 +105,7 @@ export function RetestsTab({ taskId }: { taskId: string }) {
           page,
           pageSize: PAGE_SIZE,
           severity: severity === "all" ? undefined : severity,
+          status: status === "all" ? undefined : status,
           query: query || undefined,
           sort: "severity",
         });
@@ -112,7 +115,7 @@ export function RetestsTab({ taskId }: { taskId: string }) {
           setPage(lastPage);
           return;
         }
-        setData({ ...result, taskId, severity, query });
+        setData({ ...result, taskId, severity, status, query });
         setSelectedId((current) =>
           result.items.some((finding) => finding.id === current) ? current : (result.items[0]?.id ?? ""),
         );
@@ -129,12 +132,17 @@ export function RetestsTab({ taskId }: { taskId: string }) {
       disposed = true;
       clearTimeout(timer);
     };
-  }, [taskId, page, refreshVersion, severity, query]);
+  }, [taskId, page, refreshVersion, severity, status, query]);
 
-  const loaded = data?.page === page && data.taskId === taskId && data.severity === severity && data.query === query;
+  const loaded =
+    data?.page === page &&
+    data.taskId === taskId &&
+    data.severity === severity &&
+    data.status === status &&
+    data.query === query;
   const findings = loaded ? data.items : [];
   const selected = findings.find((finding) => finding.id === selectedId);
-  const hasFilters = severity !== "all" || !!query;
+  const hasFilters = severity !== "all" || status !== "all" || !!query;
   let batchLabel = ui("retestBatch.button");
   if (batchRun) batchLabel = ui("retestBatch.progress", { done: batchRun.done, total: batchRun.total });
   else if (batchCounting) batchLabel = ui("retestBatch.counting");
@@ -149,11 +157,18 @@ export function RetestsTab({ taskId }: { taskId: string }) {
       setData((cur) => (cur && cur.taskId === taskId ? { ...cur, items: patch(cur.items) } : cur));
       try {
         const updated = await api.setFindingStatus(handle, next);
-        setData((cur) =>
-          cur && cur.taskId === taskId
-            ? { ...cur, items: cur.items.map((x) => (x.finding_id === handle ? { ...x, status: updated.status } : x)) }
-            : cur,
-        );
+        setData((cur) => {
+          if (!cur || cur.taskId !== taskId) return cur;
+          // 改完后不再符合当前处理状态筛选：立即移除并扣减总数，不等下轮轮询。
+          if (status !== "all" && updated.status !== status) {
+            return {
+              ...cur,
+              items: cur.items.filter((x) => x.finding_id !== handle),
+              total: Math.max(0, cur.total - 1),
+            };
+          }
+          return { ...cur, items: cur.items.map((x) => (x.finding_id === handle ? { ...x, status: updated.status } : x)) };
+        });
         toast.success(ui("screen.96d69e2bc13dcd", { v0: statusMeta("finding", next, t).label }));
       } catch (e) {
         setData((cur) =>
@@ -164,7 +179,7 @@ export function RetestsTab({ taskId }: { taskId: string }) {
         toast.error(ui("screen.4f2e8a8d4cb328") + (e as Error).message);
       }
     },
-    [taskId, t, ui],
+    [taskId, status, t, ui],
   );
   // Every persisted, non-inherited finding under the current filters, across all
   // pages. Only pending ones are eligible; skip ones already retesting.
@@ -176,6 +191,7 @@ export function RetestsTab({ taskId }: { taskId: string }) {
         page: batchPage,
         pageSize: BATCH_PAGE_SIZE,
         severity: severity === "all" ? undefined : severity,
+        status: status === "all" ? undefined : status,
         query: query || undefined,
         sort: "severity",
       });
@@ -188,7 +204,7 @@ export function RetestsTab({ taskId }: { taskId: string }) {
     const activeIds = new Set(active.map((retest) => String(retest.finding_id)));
     const fresh = ids.filter((id) => !activeIds.has(id));
     return { ids: fresh, skipped: ids.length - fresh.length };
-  }, [taskId, severity, query]);
+  }, [taskId, severity, status, query]);
 
   const runBatch = React.useCallback(
     async (ids: string[], notes: string) => {
@@ -269,6 +285,21 @@ export function RetestsTab({ taskId }: { taskId: string }) {
             </ToggleGroupItem>
           ))}
         </ToggleGroup>
+        <Select value={status} onValueChange={(value) => setStatus(value as "all" | FindingStatus)}>
+          <SelectTrigger size="sm" className="w-32 shrink-0" aria-label={ui("retests.statusFilter")}>
+            <SelectValue placeholder={ui("retests.statusFilter")} />
+          </SelectTrigger>
+          <SelectContent position="popper" align="start">
+            <SelectGroup>
+              <SelectItem value="all">{ui("retests.allStatuses")}</SelectItem>
+              {FINDING_STATUSES.map((st) => (
+                <SelectItem key={st} value={st}>
+                  {statusMeta("finding", st, t).label}
+                </SelectItem>
+              ))}
+            </SelectGroup>
+          </SelectContent>
+        </Select>
         <form
           className="flex w-full items-center gap-2 sm:w-auto"
           onSubmit={(event) => {
@@ -351,7 +382,7 @@ export function RetestsTab({ taskId }: { taskId: string }) {
                 <EmptyHeader>
                   <EmptyTitle>{hasFilters ? ui("screen.92f4bef11dbee5") : ui("screen.02137a3881974e")}</EmptyTitle>
                   <EmptyDescription>
-                    {hasFilters ? ui("screen.dbbdbb4b99b6c5") : ui("screen.0791eea83e141a")}
+                    {hasFilters ? ui("retests.emptyHint") : ui("screen.0791eea83e141a")}
                   </EmptyDescription>
                 </EmptyHeader>
               </Empty>

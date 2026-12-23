@@ -518,6 +518,17 @@ RETURNING `+taskCols, id, patch.Name != nil, patch.Name, patch.Pinned, patch.Rem
 }
 
 // GetTask returns one alive task (nil if not found/deleted).
+// GetTaskSectsyncUserID 只读取任务的 SECTS 负责人工号。推送记录补算用：
+// 比 GetTask（会顺带加载任务上下文）轻得多。
+func (d *DB) GetTaskSectsyncUserID(id int64) (string, error) {
+	var uid string
+	err := d.QueryRow(`SELECT COALESCE(sectsync_user_id,'') FROM tasks WHERE id=$1 AND deleted_at IS NULL`, id).Scan(&uid)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return uid, err
+}
+
 func (d *DB) GetTask(id int64) (*Task, error) {
 	t, err := scanTask(d.QueryRow(`SELECT `+taskCols+` FROM tasks WHERE id=$1 AND deleted_at IS NULL`, id))
 	if err != nil {

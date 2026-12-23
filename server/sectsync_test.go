@@ -219,7 +219,7 @@ func TestSectsyncPushMissingTask(t *testing.T) {
 	}
 }
 
-// TestSectsyncOrdersListEmpty 列表接口对空库返回 200 + 空数组。
+// TestSectsyncOrdersListEmpty 列表接口对空库返回 200 + {orders: []}。
 func TestSectsyncOrdersListEmpty(t *testing.T) {
 	_, h, tok := newSectsyncHarness(t)
 	code, _ := sectsyncDo(t, h, tok, "GET", "/api/sectsync/orders", nil)
@@ -227,9 +227,11 @@ func TestSectsyncOrdersListEmpty(t *testing.T) {
 		t.Fatalf("list orders: %d", code)
 	}
 	body := rawSectsyncBody(t, h, tok, "GET", "/api/sectsync/orders")
-	var out []any
-	if err := json.Unmarshal([]byte(body), &out); err != nil || out == nil {
-		t.Fatalf("expected JSON array, got %s", body)
+	var out struct {
+		Orders []any `json:"orders"`
+	}
+	if err := json.Unmarshal([]byte(body), &out); err != nil || out.Orders == nil {
+		t.Fatalf("expected JSON object with orders array, got %s", body)
 	}
 }
 

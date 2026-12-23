@@ -6,6 +6,10 @@ export const sectsyncMessages = {
   ],
   // ── 集成设置卡片 ──
   "sectsync.configTitle": ["集成设置", "Integration settings"],
+  "sectsync.configDescription": [
+    "SECTS 平台的全局连接配置：平台地址与页面 Token 用于所有推送、校验和连通测试请求，关闭「启用集成」后推送会被拒绝。负责人工号按任务设置（任务详情 →「漏洞推送」）。",
+    "Global connection settings for the SECTS platform: the URL and page token are used for every push, verification and connection test; turning off Enable integration blocks all pushes. Employee IDs are set per task (task detail → Vuln push).",
+  ],
   "sectsync.baseUrl": ["平台地址", "Platform URL"],
   "sectsync.userId": ["工号", "Employee ID"],
   "sectsync.token": ["页面 Token", "Page token"],
@@ -27,15 +31,21 @@ export const sectsyncMessages = {
   "sectsync.testFailed": ["连通测试失败：{{message}}", "Connection test failed: {{message}}"],
   // ── 工单列表卡片 ──
   "sectsync.ordersTitle": ["推送记录", "Push history"],
-  "sectsync.selectTask": ["选择任务", "Select task"],
   "sectsync.refresh": ["刷新", "Refresh"],
   "sectsync.pushFindings": ["推送当前任务漏洞", "Push task findings"],
   "sectsync.pushing": ["推送中…", "Pushing…"],
   "sectsync.colTitle": ["标题", "Title"],
+  "sectsync.colDomain": ["域名", "Domain"],
+  "sectsync.colPrincipal": ["负责人", "Principal"],
+  "sectsync.colPrincipalId": ["负责人工号", "Principal ID"],
   "sectsync.colStatus": ["状态", "Status"],
   "sectsync.colSuborders": ["子单数", "Suborders"],
   "sectsync.colTime": ["时间", "Time"],
   "sectsync.colActions": ["操作", "Actions"],
+  "sectsync.statOrders": ["工单总数", "Orders"],
+  "sectsync.statSynced": ["已同步", "Synced"],
+  "sectsync.statAbnormal": ["异常", "Failed"],
+  "sectsync.statSuborders": ["子单总数", "Suborders"],
   "sectsync.verify": ["校验", "Verify"],
   "sectsync.emptyOrders": ["暂无推送记录", "No push records yet"],
   "sectsync.loadingOrders": ["加载中…", "Loading…"],
@@ -53,11 +63,6 @@ export const sectsyncMessages = {
   "sectsync.orderError": ["错误：{{message}}", "Error: {{message}}"],
   // ── 推送对话框 ──
   "sectsync.pushDialogTitle": ["推送当前任务漏洞", "Push task findings"],
-  "sectsync.pushDialogDesc": [
-    "把所选任务的全部发现漏洞打包成一条 SECTS 工单（每条漏洞一个子单）。",
-    "Package all findings of the selected task into one SECTS order (one suborder per finding).",
-  ],
-  "sectsync.notes": ["备注（可选）", "Notes (optional)"],
   "sectsync.notesPlaceholder": ["写入工单备注，留空即可", "Order notes; leave blank to skip"],
   "sectsync.confirmPush": ["确认推送", "Push"],
   // ── 状态徽标 ──

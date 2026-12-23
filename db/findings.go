@@ -731,6 +731,36 @@ func (d *DB) GetFinding(id int64) (*DBFinding, error) {
 	return f, nil
 }
 
+// FindingAssetDomains 返回一组漏洞关联资产的域名标签（domain 优先，其次
+// root_domain，最后 ip），去重排序。单条查询完成，供推送记录补算域名使用：
+// 不要为了取 asset_ids 逐条 GetFinding（那会顺带加载完整报告）。
+func (d *DB) FindingAssetDomains(findingIDs []int64) ([]string, error) {
+	if len(findingIDs) == 0 {
+		return nil, nil
+	}
+	rows, err := d.Query(`
+SELECT DISTINCT COALESCE(NULLIF(a.domain,''), NULLIF(a.root_domain,''), NULLIF(a.ip,'')) AS label
+FROM findings f
+CROSS JOIN LATERAL jsonb_array_elements_text(f.asset_ids) AS e(asset_id)
+JOIN assets a ON a.id = e.asset_id::bigint
+WHERE f.id = ANY($1::bigint[])
+  AND COALESCE(NULLIF(a.domain,''), NULLIF(a.root_domain,''), NULLIF(a.ip,'')) <> ''
+ORDER BY label`, findingIDs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []string{}
+	for rows.Next() {
+		var label string
+		if err := rows.Scan(&label); err != nil {
+			return nil, err
+		}
+		out = append(out, label)
+	}
+	return out, rows.Err()
+}
+
 func (d *DB) SetFindingReportConversationID(findingID, conversationID int64) error {
 	_, err := d.Exec(`UPDATE findings SET report_conversation_id=$2 WHERE id=$1`, findingID, conversationID)
 	return err

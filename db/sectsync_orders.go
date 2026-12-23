@@ -24,6 +24,9 @@ type SectsyncOrder struct {
 	ID            int64      `json:"id"`
 	OrderID       string     `json:"order_id"`
 	Name          string     `json:"name"`
+	Domain        string     `json:"domain"`
+	PrincipalID   string     `json:"principal_id"`
+	PrincipalName string     `json:"principal_name"`
 	Status        string     `json:"status"` // creating / synced / verify_failed / failed / expired
 	TaskID        *int64     `json:"task_id"`
 	FindingIDs    []int64    `json:"finding_ids"`
@@ -48,7 +51,7 @@ func validateSectsyncStatus(status string) error {
 	return nil
 }
 
-const sectsyncOrderCols = `id, order_id, name, status, task_id, finding_ids, error, suborder_count, verified_at, created_at, updated_at`
+const sectsyncOrderCols = `id, order_id, name, status, task_id, finding_ids, error, suborder_count, verified_at, created_at, updated_at, domain, principal_id, principal_name`
 
 // scanSectsyncOrder 把 finding_ids 列扫进 []byte 再解到 []int64（与包内其他
 // JSONB 列一致的处理方式）。列有 NOT NULL DEFAULT '[]'，正常不会是 NULL；
@@ -57,7 +60,8 @@ func scanSectsyncOrder(row interface{ Scan(...any) error }) (*SectsyncOrder, err
 	o := &SectsyncOrder{}
 	var raw []byte
 	if err := row.Scan(&o.ID, &o.OrderID, &o.Name, &o.Status, &o.TaskID, &raw,
-		&o.Error, &o.SuborderCount, &o.VerifiedAt, &o.CreatedAt, &o.UpdatedAt); err != nil {
+		&o.Error, &o.SuborderCount, &o.VerifiedAt, &o.CreatedAt, &o.UpdatedAt,
+		&o.Domain, &o.PrincipalID, &o.PrincipalName); err != nil {
 		return nil, err
 	}
 	if len(raw) > 0 {
@@ -82,10 +86,11 @@ func (d *DB) InsertSectsyncOrder(ctx context.Context, o *SectsyncOrder) (*Sectsy
 		return nil, err
 	}
 	out, err := scanSectsyncOrder(d.QueryRowContext(ctx, `INSERT INTO sectsync_orders
-(order_id, name, status, task_id, finding_ids, error, suborder_count, verified_at)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+(order_id, name, status, task_id, finding_ids, error, suborder_count, verified_at, domain, principal_id, principal_name)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
 RETURNING `+sectsyncOrderCols,
-		o.OrderID, o.Name, o.Status, o.TaskID, string(raw), o.Error, o.SuborderCount, o.VerifiedAt))
+		o.OrderID, o.Name, o.Status, o.TaskID, string(raw), o.Error, o.SuborderCount, o.VerifiedAt,
+		o.Domain, o.PrincipalID, o.PrincipalName))
 	if err != nil {
 		return nil, err
 	}
@@ -105,8 +110,41 @@ func (d *DB) UpdateSectsyncOrder(ctx context.Context, o *SectsyncOrder) error {
 	}
 	res, err := d.ExecContext(ctx, `UPDATE sectsync_orders SET
 	order_id=$2, name=$3, status=$4, task_id=$5, finding_ids=$6, error=$7,
-	suborder_count=$8, verified_at=$9, updated_at=now()
-WHERE id=$1`, o.ID, o.OrderID, o.Name, o.Status, o.TaskID, string(raw), o.Error, o.SuborderCount, o.VerifiedAt)
+	suborder_count=$8, verified_at=$9, domain=$10, principal_id=$11, principal_name=$12,
+	updated_at=now()
+WHERE id=$1`, o.ID, o.OrderID, o.Name, o.Status, o.TaskID, string(raw), o.Error, o.SuborderCount, o.VerifiedAt,
+		o.Domain, o.PrincipalID, o.PrincipalName)
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil {
+		return err
+	} else if n == 0 {
+		return ErrSectsyncOrderNotFound
+	}
+	return nil
+}
+
+// BackfillSectsyncOrderMeta 只补齐留档的空字段（域名/负责人），已有值不覆盖。
+// 列表接口对升级前老记录的补算结果落库，避免每次翻页都重复查询。
+func (d *DB) BackfillSectsyncOrderMeta(ctx context.Context, id int64, domain, principalID, principalName string) error {
+	_, err := d.ExecContext(ctx, `UPDATE sectsync_orders SET
+	domain = CASE WHEN domain='' THEN $2 ELSE domain END,
+	principal_id = CASE WHEN principal_id='' THEN $3 ELSE principal_id END,
+	principal_name = CASE WHEN principal_name='' THEN $4 ELSE principal_name END
+WHERE id=$1`, id, domain, principalID, principalName)
+	return err
+}
+
+// SetSectsyncOrderVerifyResult 只写回核验结论（状态/错误/校验时间），不碰
+// 留档字段与推送进度：核验是慢调用，期间可能有并发的续推在更新同一行。
+func (d *DB) SetSectsyncOrderVerifyResult(ctx context.Context, id int64, status, errMsg string, verifiedAt *time.Time) error {
+	if err := validateSectsyncStatus(status); err != nil {
+		return err
+	}
+	res, err := d.ExecContext(ctx, `UPDATE sectsync_orders SET
+	status=$2, error=$3, verified_at=$4, updated_at=now()
+WHERE id=$1`, id, status, errMsg, verifiedAt)
 	if err != nil {
 		return err
 	}

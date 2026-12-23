@@ -2,39 +2,20 @@
 
 import * as React from "react";
 
-import { RefreshCwIcon, SendIcon, TicketIcon } from "lucide-react";
+import { RefreshCwIcon, TicketIcon } from "lucide-react";
 import { toast } from "sonner";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import {
-  Combobox,
-  ComboboxContent,
-  ComboboxEmpty,
-  ComboboxInput,
-  ComboboxItem,
-  ComboboxList,
-} from "@/components/ui/combobox";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-  DialogTrigger,
-} from "@/components/ui/dialog";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Switch } from "@/components/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { Textarea } from "@/components/ui/textarea";
-import { useUITranslation } from "@/i18n/use-ui-translation";
+import { type UITranslate, useUITranslation } from "@/i18n/use-ui-translation";
 import { api } from "@/lib/api";
 import type { SectsyncOrderItem as SectsyncOrder } from "@/lib/api";
-import type { Task } from "@/lib/types";
 
 // /api/sectsync/* 的响应契约。token 只回传脱敏掩码，明文永远不离开后端。
 // 工号是任务级的（见任务详情「漏洞推送」标签页），全局配置里没有。
@@ -48,6 +29,19 @@ type SectsyncConfig = {
 };
 
 type SectsyncOrderStatus = string;
+
+// 与发现列表同一口径：只显示到分钟，避免原始 RFC3339 撑爆时间列。
+function fmtOrderTime(ts: string | undefined, ui: UITranslate): string {
+  if (!ts) return "—";
+  const d = new Date(ts);
+  if (Number.isNaN(d.getTime())) return ts;
+  return d.toLocaleString(ui("screen.91610255157661"), {
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
 
 const STATUS_BADGE_CLASS: Record<string, string> = {
   creating: "bg-sky-600 hover:bg-sky-600",
@@ -125,6 +119,7 @@ function SettingsCard() {
     <Card>
       <CardHeader>
         <CardTitle className="text-base">{ui("sectsync.configTitle")}</CardTitle>
+        <CardDescription>{ui("sectsync.configDescription")}</CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
         <div className="space-y-1.5">
@@ -186,70 +181,40 @@ function SettingsCard() {
   );
 }
 
-// ── 工单列表卡片 ─────────────────────────────────────────────────────────────
+// ── 推送记录卡片（全局总览 + 统计）───────────────────────────────────────────
 
 function OrdersCard() {
   const { ui, liveUI } = useUITranslation();
 
-  const [tasks, setTasks] = React.useState<Task[]>([]);
-  const [taskId, setTaskId] = React.useState("");
   const [orders, setOrders] = React.useState<SectsyncOrder[]>([]);
-  const [loading, setLoading] = React.useState(false);
-  const [pushing, setPushing] = React.useState(false);
+  const [loading, setLoading] = React.useState(true);
+  const [error, setError] = React.useState("");
   const [verifyingId, setVerifyingId] = React.useState<number | null>(null);
-  const [notes, setNotes] = React.useState("");
-  const [dialogOpen, setDialogOpen] = React.useState(false);
 
-  React.useEffect(() => {
+  // 总览页一次拉最近 200 条，不按任务过滤（推送动作在任务详情页的「漏洞推送」）。
+  const loadOrders = React.useCallback(() => {
+    setLoading(true);
+    setError("");
     api
-      .tasks()
-      .then((r) => {
-        setTasks(r.tasks);
-        // 默认选中列表里最近活跃的任务，让「推送当前任务漏洞」开箱即用。
-        setTaskId((prev) => prev || r.active || r.tasks[0]?.id || "");
+      .sectsyncOrders("", 200)
+      .then((r) => setOrders(r.orders ?? []))
+      .catch((e) => {
+        setError(e.message);
+        toast.error(liveUI("sectsync.loadOrdersFailed", { message: e.message }));
       })
-      .catch((e) => toast.error(liveUI("sectsync.loadConfigFailed", { message: e.message })));
+      .finally(() => setLoading(false));
   }, [liveUI]);
 
-  const loadOrders = React.useCallback(
-    (task: string) => {
-      setLoading(true);
-      api
-        .sectsyncOrders(task)
-        .then((r) => setOrders(r.orders ?? []))
-        .catch((e) => toast.error(liveUI("sectsync.loadOrdersFailed", { message: e.message })))
-        .finally(() => setLoading(false));
-    },
-    [liveUI],
-  );
-
   React.useEffect(() => {
-    if (taskId) loadOrders(taskId);
-    else setOrders([]);
-  }, [taskId, loadOrders]);
-
-  const push = async () => {
-    if (!taskId) return;
-    setPushing(true);
-    try {
-      const r = await api.sectsyncPush({ task_id: Number(taskId), notes: notes.trim() });
-      toast.success(liveUI("sectsync.pushSuccess", { orderId: r.order_id, count: r.suborder_count ?? 0 }));
-      setDialogOpen(false);
-      setNotes("");
-      loadOrders(taskId);
-    } catch (e) {
-      toast.error(liveUI("sectsync.pushFailed", { message: (e as Error).message }));
-    } finally {
-      setPushing(false);
-    }
-  };
+    loadOrders();
+  }, [loadOrders]);
 
   const verify = async (order: SectsyncOrder) => {
     setVerifyingId(order.id);
     try {
       const r = await api.sectsyncVerifyOrder(order.id);
       toast.success(liveUI("sectsync.verifySuccess", { matched: r.matched, total: r.total }));
-      if (taskId) loadOrders(taskId);
+      loadOrders();
     } catch (e) {
       toast.error(liveUI("sectsync.verifyFailed", { message: (e as Error).message }));
     } finally {
@@ -257,20 +222,17 @@ function OrdersCard() {
     }
   };
 
-  const taskOptions = React.useMemo(
-    () =>
-      tasks.map((task) => ({
-        value: task.id,
-        label: task.name?.length ? task.name : task.description || task.id,
-        search: `${task.name ?? ""} ${task.description} ${task.id}`,
-      })),
-    [tasks],
-  );
-  const selectedLabel = taskOptions.find((option) => option.value === taskId)?.label ?? "";
-  const [inputValue, setInputValue] = React.useState(selectedLabel);
-  React.useEffect(() => {
-    setInputValue(selectedLabel);
-  }, [selectedLabel]);
+  const stats = React.useMemo(() => {
+    let synced = 0;
+    let abnormal = 0;
+    let suborders = 0;
+    for (const order of orders) {
+      if (order.status === "synced") synced += 1;
+      if (order.status === "failed" || order.status === "expired" || order.status === "verify_failed") abnormal += 1;
+      suborders += order.suborder_count ?? 0;
+    }
+    return { total: orders.length, synced, abnormal, suborders };
+  }, [orders]);
 
   return (
     <Card>
@@ -278,90 +240,32 @@ function OrdersCard() {
         <CardTitle className="flex items-center gap-2 text-base">
           <TicketIcon className="size-4" /> {ui("sectsync.ordersTitle")}
         </CardTitle>
-        <div className="flex items-center gap-2">
-          {/* 任务下拉可搜：沿用发现页的模糊匹配（子串优先、退化为顺序子序列）。 */}
-          <Combobox
-            items={taskOptions}
-            itemToStringLabel={(option) => option.label}
-            itemToStringValue={(option) => option.value}
-            filter={(option, query) => fuzzyMatch(query, option.search)}
-            inputValue={inputValue}
-            onInputValueChange={setInputValue}
-            value={taskOptions.find((option) => option.value === taskId) ?? null}
-            onValueChange={(option) => {
-              if (!option) return;
-              setInputValue(option.label);
-              setTaskId(option.value);
-            }}
-            onOpenChange={(open) => {
-              if (!open) setInputValue(selectedLabel);
-            }}
-          >
-            <ComboboxInput
-              className="h-8 w-56"
-              placeholder={ui("sectsync.selectTask")}
-              aria-label={ui("sectsync.selectTask")}
-            />
-            <ComboboxContent align="start" sideOffset={4}>
-              <ComboboxEmpty>{ui("common.search")}</ComboboxEmpty>
-              <ComboboxList>
-                {(option) => (
-                  <ComboboxItem key={option.value} value={option}>
-                    <span className="min-w-0 flex-1 truncate" title={option.label}>
-                      {option.label}
-                    </span>
-                  </ComboboxItem>
-                )}
-              </ComboboxList>
-            </ComboboxContent>
-          </Combobox>
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => taskId && loadOrders(taskId)}
-            disabled={loading || !taskId}
-          >
-            <RefreshCwIcon className={loading ? "size-4 animate-spin" : "size-4"} />
-          </Button>
-          <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
-            <DialogTrigger asChild>
-              <Button size="sm" disabled={!taskId} title={ui("sectsync.pushFindings")}>
-                <SendIcon className="size-4" /> {ui("sectsync.pushFindings")}
-              </Button>
-            </DialogTrigger>
-            <DialogContent className="sm:max-w-md">
-              <DialogHeader>
-                <DialogTitle>{ui("sectsync.pushDialogTitle")}</DialogTitle>
-                <DialogDescription>{ui("sectsync.pushDialogDesc")}</DialogDescription>
-              </DialogHeader>
-              <div className="space-y-1.5">
-                <Label htmlFor="sectsync-notes">{ui("sectsync.notes")}</Label>
-                <Textarea
-                  id="sectsync-notes"
-                  placeholder={ui("sectsync.notesPlaceholder")}
-                  value={notes}
-                  onChange={(e) => setNotes(e.target.value)}
-                  rows={3}
-                />
-              </div>
-              <DialogFooter>
-                <Button variant="outline" onClick={() => setDialogOpen(false)} disabled={pushing}>
-                  {ui("common.cancel")}
-                </Button>
-                <Button onClick={push} disabled={pushing}>
-                  {pushing ? ui("sectsync.pushing") : ui("sectsync.confirmPush")}
-                </Button>
-              </DialogFooter>
-            </DialogContent>
-          </Dialog>
-        </div>
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={loadOrders}
+          disabled={loading}
+          aria-label={ui("sectsync.refresh")}
+          title={ui("sectsync.refresh")}
+        >
+          <RefreshCwIcon className={loading ? "size-4 animate-spin" : "size-4"} />
+        </Button>
       </CardHeader>
-      <CardContent>
+      <CardContent className="space-y-4">
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <StatTile label={ui("sectsync.statOrders")} value={stats.total} />
+          <StatTile label={ui("sectsync.statSynced")} value={stats.synced} />
+          <StatTile label={ui("sectsync.statAbnormal")} value={stats.abnormal} />
+          <StatTile label={ui("sectsync.statSuborders")} value={stats.suborders} />
+        </div>
         <div className="rounded-md border">
           <Table>
             <TableHeader>
               <TableRow>
                 <TableHead>{ui("sectsync.colTitle")}</TableHead>
+                <TableHead>{ui("sectsync.colDomain")}</TableHead>
+                <TableHead>{ui("sectsync.colPrincipal")}</TableHead>
+                <TableHead>{ui("sectsync.colPrincipalId")}</TableHead>
                 <TableHead>{ui("sectsync.colStatus")}</TableHead>
                 <TableHead className="text-right">{ui("sectsync.colSuborders")}</TableHead>
                 <TableHead>{ui("sectsync.colTime")}</TableHead>
@@ -371,14 +275,21 @@ function OrdersCard() {
             <TableBody>
               {loading && (
                 <TableRow>
-                  <TableCell colSpan={5} className="py-8 text-center text-muted-foreground text-sm">
+                  <TableCell colSpan={8} className="py-8 text-center text-muted-foreground text-sm">
                     {ui("sectsync.loadingOrders")}
                   </TableCell>
                 </TableRow>
               )}
-              {!loading && orders.length === 0 && (
+              {!loading && error && (
                 <TableRow>
-                  <TableCell colSpan={5} className="py-8 text-center text-muted-foreground text-sm">
+                  <TableCell colSpan={8} className="py-8 text-center text-destructive text-sm">
+                    {liveUI("sectsync.loadOrdersFailed", { message: error })}
+                  </TableCell>
+                </TableRow>
+              )}
+              {!loading && !error && orders.length === 0 && (
+                <TableRow>
+                  <TableCell colSpan={8} className="py-8 text-center text-muted-foreground text-sm">
                     {ui("sectsync.emptyOrders")}
                   </TableCell>
                 </TableRow>
@@ -393,16 +304,21 @@ function OrdersCard() {
                       <div className="text-muted-foreground text-xs">{order.order_id}</div>
                     )}
                   </TableCell>
+                  <TableCell className="whitespace-nowrap">{order.domain || "—"}</TableCell>
+                  <TableCell className="whitespace-nowrap">{order.principal_name || "—"}</TableCell>
+                  <TableCell className="whitespace-nowrap tabular-nums">{order.principal_id || "—"}</TableCell>
                   <TableCell>
                     <StatusBadge status={order.status} error={order.error} />
                   </TableCell>
                   <TableCell className="text-right tabular-nums">{order.suborder_count ?? 0}</TableCell>
-                  <TableCell className="text-muted-foreground text-xs">{order.created_at || "—"}</TableCell>
+                  <TableCell className="whitespace-nowrap text-muted-foreground text-xs">
+                    {fmtOrderTime(order.created_at, ui)}
+                  </TableCell>
                   <TableCell className="text-right">
                     <Button
                       variant="outline"
                       size="sm"
-                      disabled={verifyingId === order.id}
+                      disabled={verifyingId === order.id || !order.order_id}
                       onClick={() => verify(order)}
                     >
                       {verifyingId === order.id ? ui("sectsync.testing") : ui("sectsync.verify")}
@@ -415,6 +331,15 @@ function OrdersCard() {
         </div>
       </CardContent>
     </Card>
+  );
+}
+
+function StatTile({ label, value }: { label: string; value: number }) {
+  return (
+    <div className="rounded-md border px-3 py-2">
+      <div className="text-muted-foreground text-xs">{label}</div>
+      <div className="font-semibold text-lg tabular-nums">{value}</div>
+    </div>
   );
 }
 
@@ -446,18 +371,4 @@ function StatusBadge({ status, error }: { status: SectsyncOrderStatus; error?: s
     );
   }
   return badge;
-}
-
-// 与发现页任务下拉相同的模糊匹配：子串优先，退化到顺序子序列（"web扫" 命中 "Web 登录扫描"）。
-function fuzzyMatch(needle: string, haystack: string): boolean {
-  const query = needle.trim().toLowerCase();
-  if (!query) return true;
-  const text = haystack.toLowerCase();
-  if (text.includes(query)) return true;
-  let cursor = 0;
-  for (const ch of text) {
-    if (ch === query[cursor]) cursor += 1;
-    if (cursor >= query.length) return true;
-  }
-  return false;
 }

@@ -243,6 +243,10 @@ export interface SectsyncOrderItem {
   id: number;
   order_id: string;
   name: string;
+  // 推送时留档的资产域名与负责人（姓名 + 工号）；升级前的老记录可能为空。
+  domain?: string;
+  principal_id?: string;
+  principal_name?: string;
   status: string;
   // 后端是 *int64：任务删除后为 null；推送记录里的 finding_ids 同样是数字数组。
   task_id: number | null;

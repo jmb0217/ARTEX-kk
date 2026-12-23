@@ -1743,6 +1743,12 @@ CREATE TABLE IF NOT EXISTS sectsync_orders (
     order_id TEXT NOT NULL DEFAULT '',
     -- 工单标题，推送时随 CreateOrder 发给平台，冗余保存便于界面回显。
     name TEXT NOT NULL DEFAULT '',
+    -- 域名：推送时从漏洞关联资产取的域名/IP（多个用 ", " 连接），总览里回显。
+    domain TEXT NOT NULL DEFAULT '',
+    -- 工单负责人：推送时实际用的工号（任务级 sectsync_user_id）与反查到的姓名。
+    -- 留档当时的取值：之后任务改工号或删任务，历史记录仍显示当时推给了谁。
+    principal_id TEXT NOT NULL DEFAULT '',
+    principal_name TEXT NOT NULL DEFAULT '',
     -- creating / synced / verify_failed / failed / expired。
     -- creating 表示已落库但推送未完成（含进程中断残留），不是终态。
     status TEXT NOT NULL DEFAULT 'creating',
@@ -1771,3 +1777,13 @@ CREATE INDEX IF NOT EXISTS idx_sects_orders_created ON sectsync_orders(created_a
 --   空串 = 该任务未设置负责人，推送时要求先填写。
 -- =====================================================================
 ALTER TABLE tasks ADD COLUMN IF NOT EXISTS sectsync_user_id TEXT NOT NULL DEFAULT '';
+
+-- =====================================================================
+-- SECTS 工单集成：推送记录补充域名与负责人
+--   工单同步页的推送记录是全局总览，需要直接看出每条工单对应的资产域名、
+--   负责人姓名和工号。老库通过 ALTER 补齐；历史记录留空，列表接口会按任务
+--   与漏洞资产补算域名/工号（姓名无历史可查时显示为空）。
+-- =====================================================================
+ALTER TABLE sectsync_orders ADD COLUMN IF NOT EXISTS domain TEXT NOT NULL DEFAULT '';
+ALTER TABLE sectsync_orders ADD COLUMN IF NOT EXISTS principal_id TEXT NOT NULL DEFAULT '';
+ALTER TABLE sectsync_orders ADD COLUMN IF NOT EXISTS principal_name TEXT NOT NULL DEFAULT '';
