@@ -54,6 +54,7 @@ import { InterceptTab } from "./_tabs/intercept-tab";
 import { OverviewTab } from "./_tabs/overview-tab";
 import { ReportTab } from "./_tabs/report-tab";
 import { RetestsTab } from "./_tabs/retests-tab";
+import { SectsyncTab } from "./_tabs/sectsync-tab";
 import { SessionsTab } from "./_tabs/sessions-tab";
 import { TaskSandboxControl } from "./_components/task-sandbox-control";
 import { TaskProxyPopoverControl } from "@/components/proxy-route-selector";
@@ -66,6 +67,7 @@ const TABS = (ui: UITranslate) => [
   { value: "findings", label: ui("screen.10493d06b90f6b") },
   { value: "intelligence", label: ui("screen.bfaee3ed1f063c") },
   { value: "retests", label: ui("screen.d95315ddeb80c2") },
+  { value: "sectsync", label: ui("sectsync.tabTitle") },
   { value: "traffic", label: ui("screen.81a9d0b5a2a24f") },
   { value: "files", label: ui("taskFiles.tab") },
   { value: "assets", label: ui("screen.e3a1dbbaefc3d7") },
@@ -646,6 +648,9 @@ function TaskDetailInner() {
         </TabsContent>
         <TabsContent value="retests" className="mt-0">
           <RetestsTab key={id} taskId={id} />
+        </TabsContent>
+        <TabsContent value="sectsync" className="mt-0">
+          <SectsyncTab key={id} taskId={id} />
         </TabsContent>
         <TabsContent value="files" className="mt-0">
           <FilesTab key={id} task={task} active={tab === "files"} />

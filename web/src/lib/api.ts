@@ -244,8 +244,9 @@ export interface SectsyncOrderItem {
   order_id: string;
   name: string;
   status: string;
-  task_id: string;
-  finding_ids?: string[] | null;
+  // 后端是 *int64：任务删除后为 null；推送记录里的 finding_ids 同样是数字数组。
+  task_id: number | null;
+  finding_ids?: number[] | null;
   error?: string;
   suborder_count?: number;
   verified_at?: string;
@@ -1810,7 +1811,9 @@ export const api = {
     api_key?: string;
   }) => put<{ enabled: boolean; base_url: string; user_id: string; mode: string }>("/sectsync/config", body),
   sectsyncTest: () => post<{ ok: boolean; user_name: string }>("/sectsync/test", {}),
-  sectsyncPush: (body: { task_id: string; finding_ids?: string[]; notes?: string; priority?: number }) =>
+  // task_id / finding_ids 必须是 number：后端结构体是 int64/[]int64，
+  // 传字符串会让 json 解码直接失败（400 请求格式错误），推送根本进不了业务逻辑。
+  sectsyncPush: (body: { task_id: number; finding_ids?: number[]; notes?: string; priority?: string }) =>
     post<{ order_id: string; suborder_count: number; synced: boolean; order?: unknown }>("/sectsync/push", body),
   sectsyncOrders: (taskId = "", limit = 50) => {
     const p = new URLSearchParams();

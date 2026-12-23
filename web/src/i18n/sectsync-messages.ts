@@ -1,8 +1,8 @@
 export const sectsyncMessages = {
   "sectsync.title": ["工单同步", "Vuln order sync"],
   "sectsync.description": [
-    "将发现页的漏洞按任务推送到 SECTS 平台，生成漏洞工单与子单",
-    "Push task findings to the SECTS platform as vulnerability orders and suborders",
+    "SECTS 集成的配置与推送记录总览。日常推送请在任务详情页的「漏洞推送」标签页操作；这里用于配置平台地址/token 和查看全部工单记录。",
+    "Configuration and push-history overview for the SECTS integration. Do day-to-day pushes from the task detail page's Vuln push tab; use this page to configure the platform URL/token and review all order records.",
   ],
   // ── 集成设置卡片 ──
   "sectsync.configTitle": ["集成设置", "Integration settings"],
@@ -66,4 +66,22 @@ export const sectsyncMessages = {
   "sectsync.status.verify_failed": ["校验失败", "Verify failed"],
   "sectsync.status.failed": ["失败", "Failed"],
   "sectsync.status.expired": ["token 过期", "Token expired"],
+  // ── 任务详情页「漏洞推送」tab ──
+  "sectsync.tabTitle": ["漏洞推送", "Vuln push"],
+  "sectsync.tabDescription": [
+    "把本任务的发现漏洞推送到 SECTS 工单平台。未勾选时默认推送全部可推漏洞（自动排除误报/重复/忽略/风险接受及已推送的）。",
+    "Push this task's findings to the SECTS order platform. With nothing selected, all pushable findings are sent (false-positive/duplicate/ignored/risk-accepted and already-pushed ones are excluded).",
+  ],
+  "sectsync.selectFindings": ["勾选要推送的漏洞", "Select findings to push"],
+  "sectsync.allFindings": ["全部（{{count}} 条可推）", "All ({{count}} pushable)"],
+  "sectsync.selectedCount": ["已选 {{count}} 条", "{{count}} selected"],
+  "sectsync.noFindings": ["本任务暂无可推送的漏洞", "No pushable findings in this task"],
+  "sectsync.loadFindingsFailed": ["读取漏洞列表失败：{{message}}", "Could not load findings: {{message}}"],
+  "sectsync.resumeHint": [
+    "检测到未完成的推送（{{count}} 条子单已写入工单 {{orderId}}），本次将续推该工单。",
+    "An unfinished push was detected ({{count}} suborders already in order {{orderId}}); this push will resume that order.",
+  ],
+  "sectsync.configMissing": ["尚未配置 SECTS 集成，请先到「工单同步」页面完成设置", "SECTS integration is not configured yet; set it up on the Vuln order sync page first"],
+  "sectsync.cancel": ["取消", "Cancel"],
+  "sectsync.clearSelection": ["清空选择", "Clear selection"],
 } as const;

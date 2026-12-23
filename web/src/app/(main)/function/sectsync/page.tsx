@@ -257,7 +257,7 @@ function OrdersCard() {
     if (!taskId) return;
     setPushing(true);
     try {
-      const r = await api.sectsyncPush({ task_id: taskId, notes: notes.trim() });
+      const r = await api.sectsyncPush({ task_id: Number(taskId), notes: notes.trim() });
       toast.success(liveUI("sectsync.pushSuccess", { orderId: r.order_id, count: r.suborder_count ?? 0 }));
       setDialogOpen(false);
       setNotes("");
