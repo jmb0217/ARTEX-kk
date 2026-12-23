@@ -39,6 +39,76 @@ func TestCreateOrder(t *testing.T) {
 	}
 }
 
+// 接口文档：order/createAndUpdate 返回 data.id 为 Long 数字（如 123456）。
+// 之前只认字符串，平台已建出暂存工单却报「解析不到工单 id」。
+func TestCreateOrderParsesIDShapes(t *testing.T) {
+	cases := []struct {
+		name string
+		body map[string]any
+		want string
+	}{
+		{"numeric data.id", map[string]any{"code": 200, "data": map[string]any{"id": 123456}}, "123456"},
+		{"numeric data.orderId", map[string]any{"code": 200, "data": map[string]any{"orderId": 123456}}, "123456"},
+		{"string data.id", map[string]any{"code": 200, "data": map[string]any{"id": "123456"}}, "123456"},
+		{"data is number", map[string]any{"code": 200, "data": 123456}, "123456"},
+		{"top-level id", map[string]any{"code": 200, "id": 123456}, "123456"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				writeJSON(w, tc.body)
+			}))
+			defer srv.Close()
+			id, err := newTestClient(srv.URL).CreateOrder(context.Background(), "u1", "张三", "测试工单", "2")
+			if err != nil {
+				t.Fatalf("CreateOrder error: %v", err)
+			}
+			if id != tc.want {
+				t.Errorf("id = %q, want %q", id, tc.want)
+			}
+		})
+	}
+
+	t.Run("missing id", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			writeJSON(w, map[string]any{"code": 200, "data": map[string]any{}})
+		}))
+		defer srv.Close()
+		if _, err := newTestClient(srv.URL).CreateOrder(context.Background(), "u1", "张三", "测试工单", "2"); err == nil {
+			t.Fatal("expected error when response has no id")
+		}
+	})
+}
+
+// 接口文档：suborder/createAndUpdate 返回 data 为子显差对象（data.id 数字主键）。
+func TestAddSuborderParsesID(t *testing.T) {
+	var gotBody map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/vulAndRegulatoryManual/suborder/createAndUpdate" {
+			http.NotFound(w, r)
+			return
+		}
+		_ = json.NewDecoder(r.Body).Decode(&gotBody)
+		writeJSON(w, map[string]any{"code": 200, "data": map[string]any{
+			"id": 654321, "subId": "1783920184756234240", "orderId": 123456,
+		}})
+	}))
+	defer srv.Close()
+
+	id, err := newTestClient(srv.URL).AddSuborder(context.Background(), "123456", SuborderPayload{
+		Name: "[HIGH] SQL 注入", Level: "2", Asset: "example.com", Description: "desc",
+	})
+	if err != nil {
+		t.Fatalf("AddSuborder error: %v", err)
+	}
+	if id != "654321" {
+		t.Errorf("id = %q, want 654321", id)
+	}
+	if gotBody["orderId"] != "123456" || gotBody["name"] != "[HIGH] SQL 注入" {
+		t.Errorf("unexpected payload: %v", gotBody)
+	}
+}
+
 func TestListSubordersPages(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/api/vulAndRegulatoryManual/suborder/getOperationListByOrderId" {
@@ -172,6 +242,24 @@ func TestRequestHeaders(t *testing.T) {
 	}
 	if v := got.Get("Content-Type"); v != "application/json; charset=utf-8" {
 		t.Errorf("Content-Type header = %q", v)
+	}
+}
+
+// 操作列表接口的 data 可能直接是数组而不是分页对象（skill 脚本也兼容这种形态）。
+func TestListSubordersDataArray(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, map[string]any{"code": 200, "data": []map[string]any{
+			{"id": 11, "name": "SQL注入", "status": 6},
+		}})
+	}))
+	defer srv.Close()
+
+	rows, err := newTestClient(srv.URL).ListSuborders(context.Background(), "o1")
+	if err != nil {
+		t.Fatalf("ListSuborders error: %v", err)
+	}
+	if len(rows) != 1 || rows[0].ID != "11" || rows[0].Name != "SQL注入" || rows[0].Status != "6" {
+		t.Fatalf("unexpected rows: %+v", rows)
 	}
 }
 

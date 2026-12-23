@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -122,6 +123,44 @@ func (c *Client) PrincipalName(ctx context.Context, userID string) (string, erro
 	return "", fmt.Errorf("未能从 getPrincipalInfoById 解析到姓名")
 }
 
+// idString 把响应里的 id 值规范成字符串。平台新建接口的 data.id 是 Long，
+// JSON 解码后是 float64；数据文档也允许字符串形式，两种都要认。
+func idString(v any) string {
+	switch x := v.(type) {
+	case string:
+		return strings.TrimSpace(x)
+	case float64:
+		if x == 0 {
+			return ""
+		}
+		return strconv.FormatFloat(x, 'f', -1, 64)
+	case json.Number:
+		return strings.TrimSpace(x.String())
+	case int64:
+		if x == 0 {
+			return ""
+		}
+		return strconv.FormatInt(x, 10)
+	case int:
+		if x == 0 {
+			return ""
+		}
+		return strconv.Itoa(x)
+	default:
+		return ""
+	}
+}
+
+// firstID 按给定键顺序从对象里取第一个非空 id。
+func firstID(m map[string]any, keys ...string) string {
+	for _, key := range keys {
+		if id := idString(m[key]); id != "" {
+			return id
+		}
+	}
+	return ""
+}
+
 // CreateOrder creates a staging order and returns its id.
 func (c *Client) CreateOrder(ctx context.Context, userID, username, orderName, priority string) (string, error) {
 	payload := map[string]any{
@@ -141,20 +180,14 @@ func (c *Client) CreateOrder(ctx context.Context, userID, username, orderName, p
 	if err != nil {
 		return "", err
 	}
-	switch data := out["data"].(type) {
-	case map[string]any:
-		if id, _ := data["id"].(string); id != "" {
+	// 响应文档：data 是新建/更新后的完整工单对象，data.id 为 Long 自增主键。
+	if data, ok := out["data"].(map[string]any); ok {
+		if id := firstID(data, "id", "orderId"); id != "" {
 			return id, nil
-		}
-		if id, _ := data["orderId"].(string); id != "" {
-			return id, nil
-		}
-	case string:
-		if data != "" {
-			return data, nil
 		}
 	}
-	if id, _ := out["id"].(string); id != "" {
+	// 兜底：data 直接是 id（字符串或数字），或顶层带 id。
+	if id := firstID(out, "data", "id", "orderId"); id != "" {
 		return id, nil
 	}
 	return "", fmt.Errorf("未能从 createAndUpdate 响应解析到工单 id")
@@ -201,7 +234,14 @@ func (c *Client) AddSuborder(ctx context.Context, orderID string, s SuborderPayl
 	if err != nil {
 		return "", err
 	}
-	if id, _ := out["data"].(string); id != "" {
+	// 响应文档：data 是入库后的子显差对象（data.id 数字主键、data.subId 业务编号）。
+	// 解析不到 id 不算失败：平台已按 code=200 建好子单，调用方只做计数。
+	if data, ok := out["data"].(map[string]any); ok {
+		if id := firstID(data, "id", "subId"); id != "" {
+			return id, nil
+		}
+	}
+	if id := firstID(out, "data", "id", "subId"); id != "" {
 		return id, nil
 	}
 	return "", nil
@@ -223,15 +263,22 @@ func (c *Client) ListSuborders(ctx context.Context, orderID string) ([]RemoteSub
 		if err != nil {
 			return nil, err
 		}
-		data, _ := body["data"].(map[string]any)
+		// data 可能是分页对象（list / records / rows + total），也可能直接是数组。
 		var items []any
-		switch v := data["list"].(type) {
-		case []any:
-			items = v
-		default:
-			if v, ok := data["records"].([]any); ok {
-				items = v
+		total := 0
+		switch data := body["data"].(type) {
+		case map[string]any:
+			for _, key := range []string{"list", "records", "rows"} {
+				if v, ok := data[key].([]any); ok {
+					items = v
+					break
+				}
 			}
+			if t, ok := data["total"].(float64); ok {
+				total = int(t)
+			}
+		case []any:
+			items = data
 		}
 		for _, it := range items {
 			m, ok := it.(map[string]any)
@@ -239,19 +286,17 @@ func (c *Client) ListSuborders(ctx context.Context, orderID string) ([]RemoteSub
 				continue
 			}
 			row := RemoteSuborder{
-				ID:   fmt.Sprintf("%v", m["id"]),
+				ID:   idString(m["id"]),
 				Name: fmt.Sprintf("%v", m["name"]),
 			}
-			if st, ok := m["status"].(string); ok {
+			if st, ok := m["status"].(string); ok && st != "" {
+				row.Status = st
+			} else if st := idString(m["status"]); st != "" {
 				row.Status = st
 			} else if st, ok := m["state"].(string); ok {
 				row.Status = st
 			}
 			out = append(out, row)
-		}
-		total := 0
-		if t, ok := data["total"].(float64); ok {
-			total = int(t)
 		}
 		// 短页视为末页；total 已知时必须继续翻页直到收满，否则整页(=pageSize)
 		// 恰好装满时会在 total 达成前提前停住，丢失后续页。
