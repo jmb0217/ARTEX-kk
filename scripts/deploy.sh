@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # 服务器侧一键更新（单文件，无依赖）：把 ARTEX 主服务（artex + docker-socket-proxy）
-# 切到指定镜像标签，自动更新 .env、拉取镜像、重建容器、健康检查并打印日志。
+# 切到指定镜像标签，自动更新 .env、拉取镜像、重建容器、健康检查、清理旧 dev 镜像并打印日志。
 #
 # 用法（放在部署目录根或 scripts/ 下都可以）：
 #   ./deploy.sh                  # 沿用 .env 当前的 ARTEX_TAG
@@ -31,6 +31,7 @@ usage() {
   ./deploy.sh [TAG] [选项]
 
 不传 TAG 时沿用 .env 中的 ARTEX_TAG；传入 TAG 时会先写回 .env 的 ARTEX_TAG 再拉取升级。
+部署成功后会清理同一镜像仓库下当前 TAG 以外的 *-dev.* 旧镜像，当前部署版本保留。
 
 选项：
   --tag TAG     指定镜像标签（同位置参数 TAG）
@@ -182,4 +183,37 @@ fi
 ok "健康检查通过：${HEALTH_URL}"
 info "最近日志："
 docker compose logs --tail 20 artex || true
+
+# 只清理同一镜像仓库下的旧 dev 标签；当前部署 TAG 始终保留。删除失败只告警，
+# 不影响已经成功完成的部署（例如旧镜像仍被某个已停止容器引用）。
+cleanup_old_dev_images() {
+  local target="${IMAGE}:${TAG}" ref repo tag
+  local removed=0 failed=0
+  info "清理旧版本镜像（保留 ${target}）…"
+  while IFS= read -r ref; do
+    [ -n "$ref" ] || continue
+    repo="${ref%:*}"
+    tag="${ref##*:}"
+    [ "$repo" = "$IMAGE" ] || continue
+    case "$tag" in
+      *-dev.*) ;;
+      *) continue ;;
+    esac
+    if [ "$ref" = "$target" ]; then
+      continue
+    fi
+    if docker rmi "$ref" >/dev/null 2>&1; then
+      info "已删除旧镜像：${ref}"
+      removed=$((removed + 1))
+    else
+      warn "旧镜像删除失败（可能仍被容器使用）：${ref}"
+      failed=$((failed + 1))
+    fi
+  done < <(docker images --format '{{.Repository}}:{{.Tag}}' 2>/dev/null)
+  if [ "$removed" -eq 0 ] && [ "$failed" -eq 0 ]; then
+    info "没有需要清理的旧版本镜像"
+  fi
+}
+
+cleanup_old_dev_images || true
 ok "部署完成：${IMAGE}:${TAG}"
