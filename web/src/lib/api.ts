@@ -1601,6 +1601,35 @@ export const api = {
     if (!r.ok) throw new Error(`report: ${r.status}`);
     return r.text();
   },
+  // taskReportDocx 导出单个任务的 Word 渗透测试报告（模板格式，含漏洞汇总与逐漏洞详情）。
+  taskReportDocx: async (taskId: string) => {
+    if (MOCK) throw new ApiError("演示模式不支持导出 Word 报告", "demo_report_export_disabled");
+    const token = getToken();
+    const r = await apiFetch(`/api/tasks/${encodeURIComponent(taskId)}/report.docx`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    if (!r.ok) {
+      let message = `导出 Word 报告失败: ${r.status}`;
+      try {
+        const payload = (await r.json()) as { error?: unknown };
+        if (typeof payload.error === "string" && payload.error.trim()) message = payload.error.trim();
+      } catch {
+        // Keep the status fallback for non-JSON errors.
+      }
+      throw new ApiError(message);
+    }
+    const blob = await r.blob();
+    const disp = r.headers.get("Content-Disposition") ?? "";
+    const filename = downloadFilename(disp, `artex-report-${taskId}.docx`);
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  },
   chatMentions: (kind: string, query: string, signal?: AbortSignal, cursor = "") =>
     http<{ items: ChatMention[]; next_cursor?: string }>(
       `/chat/mentions?${new URLSearchParams({ kind, q: query, cursor })}`,

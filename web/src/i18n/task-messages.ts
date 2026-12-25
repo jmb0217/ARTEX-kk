@@ -1,4 +1,8 @@
 export const taskMessages = {
+  "taskReport.exportWord": ["导出 Word 报告", "Export Word report"],
+  "taskReport.exporting": ["正在生成 Word 报告…", "Generating Word report…"],
+  "taskReport.exported": ["Word 报告已下载", "Word report downloaded"],
+  "taskReport.exportFailed": ["导出 Word 报告失败：{{message}}", "Could not export Word report: {{message}}"],
   "taskWorkers.edit": ["调整 Worker 并发", "Adjust Worker concurrency"],
   "taskWorkers.label": ["Worker 数量（0–50）", "Worker count (0–50)"],
   "taskWorkers.counts": ["Worker 实际 / 目标：{{actual}} / {{target}}", "Workers actual / target: {{actual}} / {{target}}"],

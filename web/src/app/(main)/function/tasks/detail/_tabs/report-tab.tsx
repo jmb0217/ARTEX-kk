@@ -1,7 +1,7 @@
 "use client";
 import * as React from "react";
 
-import { CheckIcon, CopyIcon, FileTextIcon } from "lucide-react";
+import { CheckIcon, CopyIcon, DownloadIcon, FileTextIcon, Loader2Icon } from "lucide-react";
 import { toast } from "sonner";
 
 import { Markdown } from "@/components/markdown";
@@ -17,6 +17,7 @@ export function ReportTab({ taskId }: { taskId: string }) {
   const [report, setReport] = React.useState<string>("");
   const [loading, setLoading] = React.useState(true);
   const [copied, setCopied] = React.useState(false);
+  const [exporting, setExporting] = React.useState(false);
 
   React.useEffect(() => {
     let active = true;
@@ -46,6 +47,19 @@ export function ReportTab({ taskId }: { taskId: string }) {
       setTimeout(() => setCopied(false), 1500);
     } else {
       toast.error(ui("screen.c883084221db6b"));
+    }
+  }
+
+  async function exportWord() {
+    if (exporting) return;
+    setExporting(true);
+    try {
+      await api.taskReportDocx(taskId);
+      toast.success(ui("taskReport.exported"));
+    } catch (err) {
+      toast.error(ui("taskReport.exportFailed", { message: err instanceof Error ? err.message : String(err) }));
+    } finally {
+      setExporting(false);
     }
   }
 
@@ -79,6 +93,10 @@ export function ReportTab({ taskId }: { taskId: string }) {
           <FileTextIcon className="size-4" /> {ui("screen.023e8491f0b006")}
         </CardTitle>
         <div className="flex gap-2">
+          <Button size="sm" variant="default" onClick={exportWord} disabled={exporting}>
+            {exporting ? <Loader2Icon className="animate-spin" /> : <DownloadIcon />}{" "}
+            {exporting ? ui("taskReport.exporting") : ui("taskReport.exportWord")}
+          </Button>
           {report && (
             <Button size="sm" variant="outline" onClick={copy}>
               {copied ? <CheckIcon /> : <CopyIcon />} {ui("screen.63d90d977348ab")}
