@@ -131,6 +131,11 @@ func (r *FindingRetest) InitialMessage() string {
 	return msg
 }
 
+// GetFindingRetest 按主键读取单条复测记录；不存在返回 (nil, nil)。
+func (d *DB) GetFindingRetest(ctx context.Context, id int64) (*FindingRetest, error) {
+	return scanRetest(d.QueryRowContext(ctx, `SELECT `+retestCols+` FROM finding_retests WHERE id=$1`, id))
+}
+
 func (d *DB) ListFindingRetests(findingID int64) ([]*FindingRetest, error) {
 	rows, err := d.Query(`SELECT `+retestCols+` FROM finding_retests WHERE finding_id=$1 ORDER BY id DESC`, findingID)
 	if err != nil {

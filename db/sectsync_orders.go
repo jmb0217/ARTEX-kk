@@ -18,8 +18,8 @@ var ErrSectsyncOrderNotFound = errors.New("SECTS 工单同步记录不存在")
 const SettingSectsyncConfig = "sectsync_config"
 
 // SectsyncOrder 是一次「把多条漏洞子单推送到 SECTS 平台工单」的持久记录。
-// 平台侧的工单只能追加不能删，所以这里的行只插不删：即使推送失败，
-// 拿到的 order_id 与失败原因也必须留档，避免下次推送在平台侧重复建单。
+// 推送失败也留档：拿到的 order_id 与失败原因可用于续推/排查，避免在平台侧
+// 重复建单。平台侧工单不会由本系统删除，但本地留档允许用户手动删除。
 type SectsyncOrder struct {
 	ID            int64      `json:"id"`
 	OrderID       string     `json:"order_id"`
@@ -136,6 +136,13 @@ WHERE id=$1`, id, domain, principalID, principalName)
 	return err
 }
 
+// SetSectsyncOrderDomain 仅更新工单域名列（用于清洗历史记录里的多余字符），
+// 不触碰其他留档字段。
+func (d *DB) SetSectsyncOrderDomain(ctx context.Context, id int64, domain string) error {
+	_, err := d.ExecContext(ctx, `UPDATE sectsync_orders SET domain=$2, updated_at=now() WHERE id=$1`, id, domain)
+	return err
+}
+
 // SetSectsyncOrderVerifyResult 只写回核验结论（状态/错误/校验时间），不碰
 // 留档字段与推送进度：核验是慢调用，期间可能有并发的续推在更新同一行。
 func (d *DB) SetSectsyncOrderVerifyResult(ctx context.Context, id int64, status, errMsg string, verifiedAt *time.Time) error {
@@ -195,4 +202,21 @@ func (d *DB) ListSectsyncOrders(ctx context.Context, taskID int64, limit int) ([
 		out = append(out, o)
 	}
 	return out, rows.Err()
+}
+
+// DeleteSectsyncOrder 删除一条本地推送留档。只删本地记录，不调用 SECTS
+// 删除接口，平台侧工单保持不动；记录不存在时返回 ErrSectsyncOrderNotFound。
+func (d *DB) DeleteSectsyncOrder(ctx context.Context, id int64) error {
+	res, err := d.ExecContext(ctx, `DELETE FROM sectsync_orders WHERE id=$1`, id)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return ErrSectsyncOrderNotFound
+	}
+	return nil
 }

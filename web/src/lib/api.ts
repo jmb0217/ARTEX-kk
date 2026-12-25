@@ -237,6 +237,83 @@ export interface McpServerAuditEntry {
   created_at: string;
 }
 
+// SECTS 验证流程子单（/api/sectsync/process/suborders 的行）。
+export interface SectsyncProcessFinding {
+  id: number;
+  name: string;
+  severity: string;
+  status: string;
+  vulnclass?: string;
+  task_id?: number | null;
+}
+
+export interface SectsyncRetestLinkItem {
+  id: number;
+  retest_id: number;
+  record_id?: number | null;
+  finding_id: number;
+  process_id: string;
+  suborder_id: string;
+  status: "pending" | "written" | "failed" | "skipped";
+  validate_result: number;
+  validate_remark: string;
+  override_result?: number;
+  override_reason?: string;
+  override_by?: string;
+  override_at?: string | null;
+  auditor_id?: string;
+  error?: string;
+  written_at?: string | null;
+  retest_status?: string;
+  verdict?: string;
+  summary?: string;
+  evidence?: string;
+  retest_error?: string;
+}
+
+export interface SectsyncProcessSuborder {
+  suborder_id: string;
+  sub_id?: string;
+  name: string;
+  level?: string;
+  ip?: string;
+  asset_name?: string;
+  vul_classify?: string;
+  verify_mode?: string;
+  status?: string;
+  validate_result?: boolean | null;
+  pending: boolean;
+  finding?: SectsyncProcessFinding | null;
+  match_source?: string;
+  ambiguous?: boolean;
+  writeback?: SectsyncRetestLinkItem | null;
+}
+
+export interface SectsyncSummarySendPart {
+  sent: number;
+  groups: number;
+  error?: string;
+}
+
+export interface SectsyncSummarySendResult {
+  process_id: string;
+  pass: SectsyncSummarySendPart;
+  fail: SectsyncSummarySendPart;
+}
+
+export interface SectsyncProcessResult {
+  process_id: string;
+  order?: {
+    record_id: number;
+    order_id: string;
+    name: string;
+    domain?: string;
+    task_id?: number | null;
+  };
+  total: number;
+  suborders: SectsyncProcessSuborder[];
+}
+
 // SECTS 工单推送记录（/api/sectsync/orders 的行）。status 由后端推送流程写入：
 // creating / synced / verify_failed / failed / expired。
 export interface SectsyncOrderItem {
@@ -585,7 +662,12 @@ export const api = {
     workerCount?: number;
     interceptRules?: AssetInterceptRuleInput[];
     schedule?: ScheduleInput;
-    proxyRoute?: { mode: "inherit" | "direct" | "pool" | "proxy"; proxy_pool_id?: string; proxy_url?: string; note?: string };
+    proxyRoute?: {
+      mode: "inherit" | "direct" | "pool" | "proxy";
+      proxy_pool_id?: string;
+      proxy_url?: string;
+      note?: string;
+    };
   }) =>
     post<Task>("/tasks", {
       name: input.name ?? "",
@@ -1215,9 +1297,20 @@ export const api = {
     ),
   activeFindingRetests: () =>
     get<{ retests: ActiveFindingRetest[] }>("/exploration/findings/retests/active").then((r) => arr(r.retests)),
-  startFindingRetest: (id: string, notes: string) =>
+  startFindingRetest: (
+    id: string,
+    notes: string,
+    sectsync?: { process_id: string; suborder_id: string; record_id?: number },
+  ) =>
     post<{ retest: FindingRetest; created: boolean }>(`/exploration/findings/${encodeURIComponent(id)}/retests`, {
       notes,
+      ...(sectsync
+        ? {
+            sectsync_process_id: sectsync.process_id,
+            sectsync_suborder_id: sectsync.suborder_id,
+            sectsync_record_id: sectsync.record_id,
+          }
+        : {}),
     }),
   deepenFinding: (id: string, description: string) =>
     post<FindingDeepenResponse>(`/exploration/findings/${id}/deepen`, { description }),
@@ -1643,9 +1736,9 @@ export const api = {
   conversations: () => get<{ conversations: Conversation[] }>("/conversations").then((r) => arr(r.conversations)),
   // Triggered agent conversations of one task (supervisor, verifier, reporter).
   taskConversations: (taskId: number) =>
-    get<{ conversations: Conversation[]; total?: number }>(
-      `/conversations?task_id=${taskId}`,
-    ).then((r) => arr(r.conversations)),
+    get<{ conversations: Conversation[]; total?: number }>(`/conversations?task_id=${taskId}`).then((r) =>
+      arr(r.conversations),
+    ),
   conversationsPage: (opts?: { page?: number; limit?: number; q?: string; agent_key?: string }) => {
     const p = new URLSearchParams();
     if (opts?.page != null) p.set("page", String(opts.page));
@@ -1813,16 +1906,17 @@ export const api = {
       has_api_key: boolean;
     }>("/sectsync/config"),
   // token / api_key 缺省或留空 = 保持后端已存的值不变。工号是任务级的，不在此配置里。
-  sectsyncSaveConfig: (body: {
-    enabled: boolean;
-    base_url: string;
-    mode: string;
-    token?: string;
-    api_key?: string;
-  }) => put<{ enabled: boolean; base_url: string; mode: string }>("/sectsync/config", body),
-  // 连通性测试必须带工号（任务级负责人，全局不再存）。
-  sectsyncTest: (userId: string) =>
-    post<{ ok: boolean; user_name: string }>("/sectsync/test", { user_id: userId }),
+  sectsyncSaveConfig: (body: { enabled: boolean; base_url: string; mode: string; token?: string; api_key?: string }) =>
+    put<{ enabled: boolean; base_url: string; mode: string }>("/sectsync/config", body),
+  // 连通性/Token 校验。任务页会带工号；全局设置页不传工号时由后端从
+  // 页面 JWT 的 sub 解析。token/base_url 用于在保存前临时覆盖已存配置。
+  sectsyncTest: (userId?: string, overrides?: { token?: string; base_url?: string }) => {
+    const body: Record<string, string> = {};
+    if (userId?.trim()) body.user_id = userId.trim();
+    if (overrides?.token?.trim()) body.token = overrides.token.trim();
+    if (overrides?.base_url?.trim()) body.base_url = overrides.base_url.trim();
+    return post<{ ok: boolean; user_name: string; user_id?: string }>("/sectsync/test", body);
+  },
   // task_id / finding_ids 必须是 number：后端结构体是 int64/[]int64，
   // 传字符串会让 json 解码直接失败（400 请求格式错误），推送根本进不了业务逻辑。
   sectsyncPush: (body: { task_id: number; finding_ids?: number[]; notes?: string; priority?: string }) =>
@@ -1831,9 +1925,28 @@ export const api = {
     const p = new URLSearchParams();
     if (taskId) p.set("task_id", taskId);
     p.set("limit", String(limit));
-    return get<{ orders: SectsyncOrderItem[] }>(`/sectsync/orders?${p.toString()}`).then((r) => ({ orders: arr(r.orders) }));
+    return get<{ orders: SectsyncOrderItem[] }>(`/sectsync/orders?${p.toString()}`).then((r) => ({
+      orders: arr(r.orders),
+    }));
   },
   sectsyncVerifyOrder: (id: number) => post<{ matched: number; total: number }>(`/sectsync/orders/${id}/verify`, {}),
+  sectsyncDeleteOrder: (id: number) => del<{ deleted: boolean }>(`/sectsync/orders/${id}`),
+  sectsyncProcessSuborders: (body: { process_id: string; record_id: number }) =>
+    post<SectsyncProcessResult>("/sectsync/process/suborders", body),
+  sectsyncProcessLinks: (processId: string) =>
+    get<{ process_id: string; links: SectsyncRetestLinkItem[] }>(
+      `/sectsync/process/links?process_id=${encodeURIComponent(processId)}`,
+    ).then((r) => ({ process_id: r.process_id, links: arr(r.links) })),
+  sectsyncRetryWriteback: (linkId: number) =>
+    post<{ link: SectsyncRetestLinkItem }>(`/sectsync/retest-links/${linkId}/retry`, {}),
+  sectsyncOverrideRetestLink: (linkId: number, body: { result: number; reason: string }) =>
+    post<{ link: SectsyncRetestLinkItem }>(`/sectsync/retest-links/${linkId}/override`, body),
+  sectsyncSendSummary: (body: {
+    process_id: string;
+    pass_link_ids: number[];
+    fail_link_ids: number[];
+    fail_mode?: "grouped" | "merged";
+  }) => post<SectsyncSummarySendResult>("/sectsync/process/send-summary", body),
 
   // ---- skills (文件系统) ----
   skills: () => get<{ skills: SkillItem[] }>("/skills").then((r) => arr(r.skills)),

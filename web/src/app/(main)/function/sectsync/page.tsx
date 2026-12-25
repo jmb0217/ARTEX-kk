@@ -2,20 +2,33 @@
 
 import * as React from "react";
 
-import { RefreshCwIcon, TicketIcon } from "lucide-react";
+import { useRouter } from "next/navigation";
+
+import { RefreshCwIcon, RotateCcwIcon, TicketIcon, Trash2Icon } from "lucide-react";
 import { toast } from "sonner";
 
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Switch } from "@/components/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { type UITranslate, useUITranslation } from "@/i18n/use-ui-translation";
-import { api } from "@/lib/api";
 import type { SectsyncOrderItem as SectsyncOrder } from "@/lib/api";
+import { api } from "@/lib/api";
 
 // /api/sectsync/* 的响应契约。token 只回传脱敏掩码，明文永远不离开后端。
 // 工号是任务级的（见任务详情「漏洞推送」标签页），全局配置里没有。
@@ -80,6 +93,7 @@ function SettingsCard() {
   // 模式取值必须与后端一致（仅接受 page/api），界面文案称「页面 Token」。
   const [mode, setMode] = React.useState("page");
   const [saving, setSaving] = React.useState(false);
+  const [checking, setChecking] = React.useState(false);
 
   React.useEffect(() => {
     api
@@ -112,6 +126,27 @@ function SettingsCard() {
       toast.error(liveUI("sectsync.saveFailed", { message: (e as Error).message }));
     } finally {
       setSaving(false);
+    }
+  };
+
+  // 只校验 Token 是否有效：未输入新 Token 时校验已保存的，输入了新 Token 时
+  // 带上当前输入值一起测，不必先保存；工号由后端从 JWT sub 解析。
+  const checkToken = async () => {
+    if (!token.trim() && !config?.token_set) {
+      toast.error(ui("sectsync.tokenRequired"));
+      return;
+    }
+    setChecking(true);
+    try {
+      const r = await api.sectsyncTest(undefined, {
+        token: token.trim(),
+        base_url: baseUrl.trim(),
+      });
+      toast.success(liveUI("sectsync.tokenValid", { name: r.user_name || r.user_id || "-" }));
+    } catch (e) {
+      toast.error(liveUI("sectsync.tokenInvalid", { message: (e as Error).message }));
+    } finally {
+      setChecking(false);
     }
   };
 
@@ -175,6 +210,9 @@ function SettingsCard() {
           <Button onClick={save} disabled={saving}>
             {saving ? ui("sectsync.saving") : ui("sectsync.save")}
           </Button>
+          <Button variant="outline" onClick={checkToken} disabled={checking}>
+            {checking ? ui("sectsync.checkingToken") : ui("sectsync.checkToken")}
+          </Button>
         </div>
       </CardContent>
     </Card>
@@ -185,11 +223,18 @@ function SettingsCard() {
 
 function OrdersCard() {
   const { ui, liveUI } = useUITranslation();
+  const router = useRouter();
 
   const [orders, setOrders] = React.useState<SectsyncOrder[]>([]);
   const [loading, setLoading] = React.useState(true);
   const [error, setError] = React.useState("");
   const [verifyingId, setVerifyingId] = React.useState<number | null>(null);
+  const [deleteTarget, setDeleteTarget] = React.useState<SectsyncOrder | null>(null);
+  const [deletingId, setDeletingId] = React.useState<number | null>(null);
+  const [retestTarget, setRetestTarget] = React.useState<SectsyncOrder | null>(null);
+  const [retestProcessId, setRetestProcessId] = React.useState("");
+  const [retestChecking, setRetestChecking] = React.useState(false);
+  const [retestError, setRetestError] = React.useState("");
 
   // 总览页一次拉最近 200 条，不按任务过滤（推送动作在任务详情页的「漏洞推送」）。
   const loadOrders = React.useCallback(() => {
@@ -208,6 +253,61 @@ function OrdersCard() {
   React.useEffect(() => {
     loadOrders();
   }, [loadOrders]);
+
+  const removeOrder = async (order: SectsyncOrder) => {
+    setDeletingId(order.id);
+    try {
+      await api.sectsyncDeleteOrder(order.id);
+      toast.success(ui("sectsync.deleteSuccess"));
+      setDeleteTarget(null);
+      loadOrders();
+    } catch (e) {
+      toast.error(liveUI("sectsync.deleteFailed", { message: (e as Error).message }));
+    } finally {
+      setDeletingId(null);
+    }
+  };
+
+  const openRetest = (order: SectsyncOrder) => {
+    if (!order.task_id) {
+      toast.error(ui("sectsync.noTask"));
+      return;
+    }
+    setRetestProcessId("");
+    setRetestError("");
+    setRetestChecking(false);
+    setRetestTarget(order);
+  };
+
+  const confirmRetest = async () => {
+    if (!retestTarget?.task_id || retestChecking) return;
+    const pid = retestProcessId.trim();
+    if (!/^\d+$/.test(pid)) {
+      toast.error(ui("sectsync.processIdInvalid"));
+      return;
+    }
+    setRetestChecking(true);
+    setRetestError("");
+    try {
+      // 先查询该 vul-valid 的子单并校验归属，避免进入其他工单任务的复测页串台。
+      await api.sectsyncProcessSuborders({ process_id: pid, record_id: retestTarget.id });
+    } catch (e) {
+      const message = (e as Error).message;
+      setRetestError(message);
+      toast.error(message);
+      return;
+    } finally {
+      setRetestChecking(false);
+    }
+    const params = new URLSearchParams({
+      id: String(retestTarget.task_id),
+      tab: "retests",
+      sectsync_order: String(retestTarget.id),
+      process_id: pid,
+    });
+    setRetestTarget(null);
+    router.push(`/function/tasks/detail?${params.toString()}`);
+  };
 
   const verify = async (order: SectsyncOrder) => {
     setVerifyingId(order.id);
@@ -315,20 +415,113 @@ function OrdersCard() {
                     {fmtOrderTime(order.created_at, ui)}
                   </TableCell>
                   <TableCell className="text-right">
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      disabled={verifyingId === order.id || !order.order_id}
-                      onClick={() => verify(order)}
-                    >
-                      {verifyingId === order.id ? ui("sectsync.testing") : ui("sectsync.verify")}
-                    </Button>
+                    <div className="flex flex-wrap items-center justify-end gap-2">
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        disabled={!order.task_id}
+                        title={!order.task_id ? ui("sectsync.noTask") : undefined}
+                        onClick={() => openRetest(order)}
+                      >
+                        <RotateCcwIcon className="size-3.5" />
+                        {ui("sectsync.goRetest")}
+                      </Button>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        disabled={verifyingId === order.id || !order.order_id}
+                        onClick={() => verify(order)}
+                      >
+                        {verifyingId === order.id ? ui("sectsync.testing") : ui("sectsync.verify")}
+                      </Button>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="text-destructive hover:text-destructive"
+                        disabled={deletingId === order.id}
+                        onClick={() => setDeleteTarget(order)}
+                        aria-label={ui("sectsync.delete")}
+                        title={ui("sectsync.delete")}
+                      >
+                        <Trash2Icon className="size-3.5" />
+                        {deletingId === order.id ? ui("sectsync.deleting") : ui("sectsync.delete")}
+                      </Button>
+                    </div>
                   </TableCell>
                 </TableRow>
               ))}
             </TableBody>
           </Table>
         </div>
+        <Dialog
+          open={retestTarget !== null}
+          onOpenChange={(open) => {
+            if (!open) setRetestTarget(null);
+          }}
+        >
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle>{ui("sectsync.goRetestTitle")}</DialogTitle>
+            </DialogHeader>
+            <div className="space-y-1.5">
+              <Label htmlFor="sectsync-retest-process-id">{ui("sectsync.processId")}</Label>
+              <Input
+                id="sectsync-retest-process-id"
+                value={retestProcessId}
+                inputMode="numeric"
+                placeholder="43184"
+                disabled={retestChecking}
+                onChange={(event) => {
+                  setRetestProcessId(event.target.value);
+                  if (retestError) setRetestError("");
+                }}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") void confirmRetest();
+                }}
+              />
+              {retestError ? <p className="text-destructive text-sm">{retestError}</p> : null}
+            </div>
+            <DialogFooter>
+              <Button variant="outline" disabled={retestChecking} onClick={() => setRetestTarget(null)}>
+                {ui("sectsync.cancel")}
+              </Button>
+              <Button onClick={() => void confirmRetest()} disabled={retestChecking || !retestProcessId.trim()}>
+                <RotateCcwIcon data-icon="inline-start" />
+                {retestChecking ? ui("sectsync.processChecking") : ui("sectsync.goRetestConfirm")}
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+        <AlertDialog
+          open={deleteTarget !== null}
+          onOpenChange={(open) => {
+            if (!open && deletingId === null) setDeleteTarget(null);
+          }}
+        >
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>{ui("sectsync.deleteConfirmTitle")}</AlertDialogTitle>
+              <AlertDialogDescription>
+                {liveUI("sectsync.deleteConfirmDescription", {
+                  name: deleteTarget?.name || deleteTarget?.order_id || "-",
+                })}
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel disabled={deletingId !== null}>{ui("sectsync.cancel")}</AlertDialogCancel>
+              <AlertDialogAction
+                disabled={deletingId !== null}
+                onClick={(e) => {
+                  // 保持对话框打开直到请求结束，避免未确认完成就关闭。
+                  e.preventDefault();
+                  if (deleteTarget) void removeOrder(deleteTarget);
+                }}
+              >
+                {deletingId !== null ? ui("sectsync.deleting") : ui("sectsync.delete")}
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
       </CardContent>
     </Card>
   );

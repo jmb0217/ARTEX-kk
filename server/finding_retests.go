@@ -69,7 +69,10 @@ func (s *Server) startFindingRetest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		Notes string `json:"notes"`
+		Notes              string `json:"notes"`
+		SectsyncProcessID  string `json:"sectsync_process_id"`
+		SectsyncSuborderID string `json:"sectsync_suborder_id"`
+		SectsyncRecordID   *int64 `json:"sectsync_record_id"`
 	}
 	if !decodeConversationRequest(w, r, &req) {
 		return
@@ -78,6 +81,26 @@ func (s *Server) startFindingRetest(w http.ResponseWriter, r *http.Request) {
 	if utf8.RuneCountInString(req.Notes) > 4000 {
 		writeErr(w, 400, "复测补充说明最多 4000 个字符")
 		return
+	}
+	processID := strings.TrimSpace(req.SectsyncProcessID)
+	suborderID := strings.TrimSpace(req.SectsyncSuborderID)
+	if processID != "" || suborderID != "" {
+		if processID == "" || suborderID == "" {
+			writeErr(w, 400, "SECTS 复测上下文缺少 process_id 或 suborder_id")
+			return
+		}
+		if _, err := strconv.ParseInt(processID, 10, 64); err != nil {
+			writeErr(w, 400, "SECTS process_id 必须为数字")
+			return
+		}
+		if _, err := strconv.ParseInt(suborderID, 10, 64); err != nil {
+			writeErr(w, 400, "SECTS suborder_id 必须为数字")
+			return
+		}
+		if req.SectsyncRecordID != nil && *req.SectsyncRecordID <= 0 {
+			writeErr(w, 400, "SECTS 推送记录 id 非法")
+			return
+		}
 	}
 	f, err := pg.GetFinding(id)
 	if err != nil {
@@ -124,6 +147,24 @@ func (s *Server) startFindingRetest(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeErr(w, 500, err.Error())
 		return
+	}
+	// 从「去复测」流程发起的复测携带 SECTS process/suborder 上下文：建立
+	// 关联后，复测结束时（finishRetest）自动按 verdict 回填验证结果。
+	if processID != "" {
+		if _, err := pg.UpsertSectsyncRetestLink(r.Context(), &db.SectsyncRetestLink{
+			RetestID:   retest.ID,
+			RecordID:   req.SectsyncRecordID,
+			FindingID:  id,
+			ProcessID:  processID,
+			SuborderID: suborderID,
+			Status:     "pending",
+		}); err != nil {
+			if created {
+				_ = pg.FinishFindingRetest(retest.ID, "failed", "关联 SECTS 验证子单失败："+err.Error())
+			}
+			writeErr(w, 500, "关联 SECTS 验证子单失败: "+err.Error())
+			return
+		}
 	}
 	if created {
 		busyKey := s.convBusyKey(conv.ID)
@@ -244,5 +285,8 @@ func (s *Server) finishRetest(id int64, status, reason string) {
 	if err := s.m.pg.FinishFindingRetest(id, status, reason); err != nil {
 		// Surface failure to the conversation runner rather than inventing a result.
 		log.Printf("[retest %d] finish: %v", id, err)
+		return
 	}
+	// 带 SECTS 验证关联的复测在封存后自动回填；没有关联时立即返回。
+	s.sectsyncAfterRetest(id)
 }

@@ -1054,6 +1054,12 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/sectsync/test", s.sectsyncTest)
 	mux.HandleFunc("POST /api/sectsync/push", s.sectsyncPush)
 	mux.HandleFunc("POST /api/sectsync/orders/{id}/verify", s.sectsyncVerify)
+	mux.HandleFunc("DELETE /api/sectsync/orders/{id}", s.sectsyncDeleteOrder)
+	mux.HandleFunc("POST /api/sectsync/process/suborders", s.sectsyncProcessSuborders)
+	mux.HandleFunc("GET /api/sectsync/process/links", s.sectsyncProcessLinks)
+	mux.HandleFunc("POST /api/sectsync/process/send-summary", s.sectsyncSendSummary)
+	mux.HandleFunc("POST /api/sectsync/retest-links/{id}/retry", s.sectsyncRetryWriteback)
+	mux.HandleFunc("POST /api/sectsync/retest-links/{id}/override", s.sectsyncOverrideRetestLink)
 	mux.HandleFunc("GET /api/sectsync/orders", s.sectsyncListOrders)
 	// 漏洞 IM 推送。渠道是「多实例 + 各自过滤规则」的资源，因此独立成一组
 	// REST 接口，而不是塞进扁平的 /api/settings 键值里。

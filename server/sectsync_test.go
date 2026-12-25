@@ -3,7 +3,10 @@ package server
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -60,6 +63,12 @@ func TestSectsyncRoutesRegistered(t *testing.T) {
 		{"POST", "/api/sectsync/push"},
 		{"GET", "/api/sectsync/orders"},
 		{"POST", "/api/sectsync/orders/1/verify"},
+		{"DELETE", "/api/sectsync/orders/1"},
+		{"POST", "/api/sectsync/process/suborders"},
+		{"GET", "/api/sectsync/process/links"},
+		{"POST", "/api/sectsync/process/send-summary"},
+		{"POST", "/api/sectsync/retest-links/1/retry"},
+		{"POST", "/api/sectsync/retest-links/1/override"},
 	} {
 		var req *http.Request
 		if tc.method == "POST" || tc.method == "PUT" {
@@ -242,4 +251,69 @@ func rawSectsyncBody(t *testing.T, h http.Handler, tok, method, path string) str
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	return rec.Body.String()
+}
+
+func TestSectsyncDeleteOrder(t *testing.T) {
+	s, h, tok := newSectsyncHarness(t)
+	pg := s.m.PG()
+	o, err := pg.InsertSectsyncOrder(context.Background(), &db.SectsyncOrder{
+		Name: "sectsync-test-delete", Status: "synced", OrderID: "SECTS-9", SuborderCount: 1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := fmt.Sprintf("/api/sectsync/orders/%d", o.ID)
+	code, out := sectsyncDo(t, h, tok, "DELETE", path, nil)
+	if code != 200 || out["deleted"] != true {
+		t.Fatalf("DELETE %s: %d %v", path, code, out)
+	}
+	if _, err := pg.GetSectsyncOrder(context.Background(), o.ID); !errors.Is(err, db.ErrSectsyncOrderNotFound) {
+		t.Fatalf("record not deleted: %v", err)
+	}
+	if code, _ := sectsyncDo(t, h, tok, "DELETE", path, nil); code != 404 {
+		t.Fatalf("second DELETE: got %d, want 404", code)
+	}
+}
+
+// Token 校验接口在未传工号时从页面 JWT 的 sub 声明解析工号，再调用
+// getPrincipalInfoById 验证 token 是否有效。
+func TestSectsyncTestDerivesUserFromToken(t *testing.T) {
+	m, err := NewManager(t.TempDir(), "")
+	if err != nil {
+		t.Skipf("postgres unavailable (%v) — skipping", err)
+	}
+	defer m.Close()
+	td := t.TempDir()
+	s := New(context.Background(), m, td, td, td)
+	h := s.Handler()
+	tok, _ := signJWT(s.jwtKey)
+
+	var probed map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/system/user/getPrincipalInfoById" {
+			http.NotFound(w, r)
+			return
+		}
+		_ = json.NewDecoder(r.Body).Decode(&probed)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"code":200,"message":"操作成功","data":{"userName":"测试用户"}}`))
+	}))
+	defer srv.Close()
+
+	payload := base64.RawURLEncoding.EncodeToString([]byte(`{"sub":"23001056"}`))
+	fakeToken := "h." + payload + ".s"
+	cfg := fmt.Sprintf(`{"enabled":true,"base_url":%q,"token":%q,"mode":"page"}`, srv.URL, fakeToken)
+	if err := m.PG().SetSetting(db.SettingSectsyncConfig, cfg); err != nil {
+		t.Fatalf("seed config: %v", err)
+	}
+	code, out := sectsyncDo(t, h, tok, "POST", "/api/sectsync/test", map[string]any{})
+	if code != 200 {
+		t.Fatalf("token check: %d %v", code, out)
+	}
+	if out["user_id"] != "23001056" || out["user_name"] != "测试用户" {
+		t.Fatalf("unexpected response: %v", out)
+	}
+	if probed["userId"] != "23001056" {
+		t.Fatalf("probe userId = %v, want 23001056", probed["userId"])
+	}
 }

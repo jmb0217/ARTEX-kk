@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -194,15 +195,6 @@ func (s *Server) sectsyncTest(w http.ResponseWriter, r *http.Request) {
 	if req.BaseURL != nil && strings.TrimSpace(*req.BaseURL) != "" {
 		cfg.BaseURL = strings.TrimSpace(*req.BaseURL)
 	}
-	userID := ""
-	if req.UserID != nil {
-		userID = strings.TrimSpace(*req.UserID)
-	}
-	if userID == "" {
-		writeErr(w, 400, "请提供工号（user_id）")
-		return
-	}
-	cfg.UserID = userID
 	if cfg.Token == "" {
 		writeErr(w, 400, "尚未配置 SECTS token")
 		return
@@ -211,6 +203,23 @@ func (s *Server) sectsyncTest(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "尚未配置 SECTS 平台地址")
 		return
 	}
+	userID := ""
+	if req.UserID != nil {
+		userID = strings.TrimSpace(*req.UserID)
+	}
+	// 未指定工号时（如全局设置页只校验 token 是否有效），从页面 JWT 的
+	// sub 声明解析工号；老配置里存的 user_id 作为兜底。
+	if userID == "" {
+		userID = sectsync.TokenSubject(cfg.Token)
+	}
+	if userID == "" {
+		userID = strings.TrimSpace(cfg.UserID)
+	}
+	if userID == "" {
+		writeErr(w, 400, "无法从 Token 解析工号，请确认粘贴的是 SECTS 页面 JWT（或在任务页填写工号后测试）")
+		return
+	}
+	cfg.UserID = userID
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
 	name, err := sectsync.NewClient(cfg).PrincipalName(ctx, cfg.UserID)
@@ -223,7 +232,7 @@ func (s *Server) sectsyncTest(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "连通性测试失败："+err.Error())
 		return
 	}
-	writeJSON(w, 200, map[string]any{"ok": true, "user_name": name})
+	writeJSON(w, 200, map[string]any{"ok": true, "user_name": name, "user_id": userID})
 }
 
 // POST /api/sectsync/push — 核心推送。同步执行：先落 creating 记录，再
@@ -394,9 +403,23 @@ func (s *Server) sectsyncPush(w http.ResponseWriter, r *http.Request) {
 		if i < skip {
 			continue
 		}
-		if err := s.sectsyncAddFindingSuborder(ctx, client, row, f, assets[f.ID], req.Notes); err != nil {
+		suborderName := sectsync.BuildSuborderName(f.Severity, f.Name, f.VulnClass)
+		created, err := s.sectsyncAddFindingSuborder(ctx, client, row, f, assets[f.ID], req.Notes)
+		if err != nil {
 			pushErr = err
 			break
+		}
+		// 记录 finding ↔ 子单映射：后续验证流程用 suborder_id 精确匹配回本漏洞。
+		// 映射写入失败不阻断推送（旧版无映射时仍可按子单名回退匹配）。
+		if err := pg.UpsertSectsyncSuborder(ctx, &db.SectsyncSuborder{
+			SectsyncOrderID: row.ID,
+			OrderID:         row.OrderID,
+			FindingID:       f.ID,
+			SuborderID:      created.ID,
+			SubID:           created.SubID,
+			Name:            suborderName,
+		}); err != nil {
+			log.Printf("[sectsync] 保存子单映射失败（记录 %d，漏洞 %d）：%v", row.ID, f.ID, err)
 		}
 		synced++
 		row.SuborderCount = synced
@@ -455,7 +478,7 @@ func sectsyncPrimaryDomain(domain string) string {
 	if i := strings.IndexByte(domain, ','); i >= 0 {
 		domain = strings.TrimSpace(domain[:i])
 	}
-	return domain
+	return sectsyncCleanDomain(domain)
 }
 
 // sectsyncOrderName 按 skill 的 orderName 规则生成工单名称：
@@ -467,15 +490,75 @@ func sectsyncOrderName(domain string) string {
 	return "系统存在安全漏洞"
 }
 
+// sectsyncCleanDomain 把资产字段清洗成纯域名/IP：去掉 LLM 或外部导入数据
+// 附带的括号说明、中文注释、端口、路径、CIDR 掩码等多余字符并转小写。
+// 例如 "qysoss.haier.net（契约锁）" → "qysoss.haier.net"。
+func sectsyncCleanDomain(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	if strings.Contains(raw, "://") {
+		return sectsyncCleanDomain(sectsyncURLHost(raw))
+	}
+	// 先处理方括号包裹的 IPv6。
+	if strings.HasPrefix(raw, "[") {
+		if i := strings.IndexByte(raw, ']'); i > 2 {
+			raw = raw[1:i]
+		}
+	}
+	// 在空白、括号、路径/查询/片段等分隔符处截断。
+	if i := strings.IndexAny(raw, " \t\r\n,，;；/\\?#（）()【】[]{}<>\"'"); i >= 0 {
+		raw = raw[:i]
+	}
+	raw = strings.TrimSpace(raw)
+	// 只保留主机名/IP 允许的 ASCII 字符，遇到中文注释等直接截断。
+	if i := strings.IndexFunc(raw, func(r rune) bool { return !sectsyncIsHostRune(r) }); i >= 0 {
+		raw = raw[:i]
+	}
+	if raw == "" {
+		return ""
+	}
+	// 去掉 host:port（IPv6 有多个冒号，不在此处理）。
+	if strings.Count(raw, ":") == 1 {
+		if i := strings.LastIndexByte(raw, ':'); i > 0 && strings.Trim(raw[i+1:], "0123456789") == "" {
+			raw = raw[:i]
+		}
+	}
+	raw = strings.Trim(raw, ".-")
+	return strings.ToLower(raw)
+}
+
+func sectsyncIsHostRune(r rune) bool {
+	return (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') ||
+		(r >= '0' && r <= '9') || r == '.' || r == '-' || r == '_' || r == ':'
+}
+
+// sectsyncCleanDomainList 清洗域名列表并去重：原先保存的
+// "a.com, a.com（说明）" 只保留一个 "a.com"；真正不同的域名仍用 ", " 连接。
+func sectsyncCleanDomainList(raw string) string {
+	seen := map[string]bool{}
+	out := make([]string, 0, 1)
+	for _, part := range strings.Split(raw, ",") {
+		d := sectsyncCleanDomain(part)
+		if d == "" || seen[d] {
+			continue
+		}
+		seen[d] = true
+		out = append(out, d)
+	}
+	return strings.Join(out, ", ")
+}
+
 // sectsyncAssetDomain 从资产行里取一个可作 SECTS 资产的标识：域名优先，
-// 其次根域名、IP，最后从 URL 解析主机名。
+// 其次根域名、IP，最后从 URL 解析主机名；统一清洗为纯主机名/IP。
 func sectsyncAssetDomain(a *db.Asset) string {
 	for _, candidate := range []string{a.Domain, a.RootDomain, a.IP} {
-		if v := strings.TrimSpace(candidate); v != "" {
+		if v := sectsyncCleanDomain(candidate); v != "" {
 			return v
 		}
 	}
-	return sectsyncURLHost(a.URL)
+	return sectsyncCleanDomain(sectsyncURLHost(a.URL))
 }
 
 // sectsyncURLHost 从 URL 里解析主机名（去掉端口）；解析失败返回空串。
@@ -501,10 +584,10 @@ func (s *Server) sectsyncFindingAsset(pg *db.DB, f *db.DBFinding, fallbackDomain
 	if len(f.AssetIDs) > 0 {
 		assets := s.resolveFindingAssets([]*db.DBFinding{f})
 		fieldGetters := []func(*db.Asset) string{
-			func(a *db.Asset) string { return strings.TrimSpace(a.Domain) },
-			func(a *db.Asset) string { return strings.TrimSpace(a.RootDomain) },
-			func(a *db.Asset) string { return strings.TrimSpace(a.IP) },
-			func(a *db.Asset) string { return sectsyncURLHost(a.URL) },
+			func(a *db.Asset) string { return sectsyncCleanDomain(a.Domain) },
+			func(a *db.Asset) string { return sectsyncCleanDomain(a.RootDomain) },
+			func(a *db.Asset) string { return sectsyncCleanDomain(a.IP) },
+			func(a *db.Asset) string { return sectsyncCleanDomain(sectsyncURLHost(a.URL)) },
 			func(a *db.Asset) string { return strings.TrimSpace(a.AppName) },
 		}
 		for _, get := range fieldGetters {
@@ -517,7 +600,7 @@ func (s *Server) sectsyncFindingAsset(pg *db.DB, f *db.DBFinding, fallbackDomain
 			}
 		}
 	}
-	return sectsyncPrimaryDomain(fallbackDomain)
+	return sectsyncCleanDomain(sectsyncPrimaryDomain(fallbackDomain))
 }
 
 // sectsyncOrderDomain 取本次推送漏洞关联资产的域名作为推送记录的「域名」：
@@ -568,7 +651,7 @@ func (s *Server) sectsyncTaskScopeDomain(pg *db.DB, taskID int64) string {
 		if sc.Kind != "root_domain" && sc.Kind != "subdomain" {
 			continue
 		}
-		if d := strings.TrimSpace(sc.Domain); d != "" {
+		if d := sectsyncCleanDomain(sc.Domain); d != "" {
 			return d
 		}
 	}
@@ -576,7 +659,7 @@ func (s *Server) sectsyncTaskScopeDomain(pg *db.DB, taskID int64) string {
 		if sc.Kind != "ip" && sc.Kind != "cidr" {
 			continue
 		}
-		if d := sectsyncStripCIDRMask(strings.TrimSpace(sc.Net)); d != "" {
+		if d := sectsyncCleanDomain(sectsyncStripCIDRMask(strings.TrimSpace(sc.Net))); d != "" {
 			return d
 		}
 	}
@@ -587,8 +670,20 @@ func (s *Server) sectsyncTaskScopeDomain(pg *db.DB, taskID int64) string {
 // finding id 单条查询资产域名，不加载完整漏洞记录（列表补算用）。
 func (s *Server) sectsyncOrderDomainByFindingIDs(pg *db.DB, taskID int64, findingIDs []int64) string {
 	if len(findingIDs) > 0 {
-		if domains, err := pg.FindingAssetDomains(findingIDs); err == nil && len(domains) > 0 {
-			return strings.Join(domains, ", ")
+		if domains, err := pg.FindingAssetDomains(findingIDs); err == nil {
+			seen := map[string]bool{}
+			out := make([]string, 0, len(domains))
+			for _, raw := range domains {
+				d := sectsyncCleanDomain(raw)
+				if d == "" || seen[d] {
+					continue
+				}
+				seen[d] = true
+				out = append(out, d)
+			}
+			if len(out) > 0 {
+				return strings.Join(out, ", ")
+			}
 		}
 	}
 	return s.sectsyncTaskScopeDomain(pg, taskID)
@@ -607,6 +702,12 @@ func sectsyncStripCIDRMask(net string) string {
 // 任务已删（task_id 为空）时仍可从遗留漏洞的资产补算域名。
 func (s *Server) sectsyncEnrichOrders(ctx context.Context, pg *db.DB, orders []*db.SectsyncOrder) {
 	for _, o := range orders {
+		// 历史记录可能保存了带说明/重复的域名（如 "a.com, a.com（说明）"），
+		// 列表展示前统一清洗并落库，避免每次打开都看到多余字符。
+		if cleaned := sectsyncCleanDomainList(o.Domain); cleaned != o.Domain {
+			o.Domain = cleaned
+			_ = pg.SetSectsyncOrderDomain(ctx, o.ID, cleaned)
+		}
 		if o.PrincipalID != "" && o.Domain != "" {
 			continue
 		}
@@ -749,7 +850,7 @@ func (s *Server) sectsyncWritePushError(w http.ResponseWriter, err error) {
 //   - remark ← 仅 PoC 章节（代码块原样、围栏转 --------、叙述行压缩）≤5000，
 //     推送对话框填写的说明放在最前面；
 //   - ip / assetName ← 资产域名（asset 参数）。
-func (s *Server) sectsyncAddFindingSuborder(ctx context.Context, client *sectsync.Client, row *db.SectsyncOrder, f *db.DBFinding, asset, notes string) error {
+func (s *Server) sectsyncAddFindingSuborder(ctx context.Context, client *sectsync.Client, row *db.SectsyncOrder, f *db.DBFinding, asset, notes string) (sectsync.SuborderCreated, error) {
 	level, ok := sectsync.Level[f.Severity]
 	if !ok {
 		level = "3"
@@ -796,8 +897,7 @@ func (s *Server) sectsyncAddFindingSuborder(ctx context.Context, client *sectsyn
 	default:
 		payload.Remark = baseRemark + "\n\n" + strings.TrimSpace(pocRemark)
 	}
-	_, err := client.AddSuborder(ctx, row.OrderID, payload)
-	return err
+	return client.AddSuborder(ctx, row.OrderID, payload)
 }
 
 // POST /api/sectsync/orders/{id}/verify — 拉平台侧子单与当时推送的漏洞名
@@ -887,6 +987,29 @@ func (s *Server) sectsyncPushedFindingNames(pg *db.DB, ids []int64) []string {
 		out = append(out, sectsync.BuildSuborderName(f.Severity, f.Name, f.VulnClass))
 	}
 	return out
+}
+
+// DELETE /api/sectsync/orders/{id} — 删除本地推送记录。只删本地留档，
+// 不调用 SECTS 删除接口，平台侧工单保持不动。
+func (s *Server) sectsyncDeleteOrder(w http.ResponseWriter, r *http.Request) {
+	pg := s.pg(w)
+	if pg == nil {
+		return
+	}
+	id, ok := pathInt(r, "id")
+	if !ok {
+		writeErr(w, 400, "记录 id 非法")
+		return
+	}
+	if err := pg.DeleteSectsyncOrder(r.Context(), id); err != nil {
+		if errors.Is(err, db.ErrSectsyncOrderNotFound) {
+			writeErr(w, 404, err.Error())
+			return
+		}
+		writeErr(w, 500, "删除同步记录失败: "+err.Error())
+		return
+	}
+	writeJSON(w, 200, map[string]any{"deleted": true})
 }
 
 // GET /api/sectsync/orders?task_id=&limit= — 同步记录列表。

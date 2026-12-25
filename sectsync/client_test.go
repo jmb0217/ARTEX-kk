@@ -2,6 +2,7 @@ package sectsync
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -95,14 +96,14 @@ func TestAddSuborderParsesID(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	id, err := newTestClient(srv.URL).AddSuborder(context.Background(), "123456", SuborderPayload{
+	created, err := newTestClient(srv.URL).AddSuborder(context.Background(), "123456", SuborderPayload{
 		Name: "[HIGH] SQL 注入", Level: "2", Asset: "example.com", Description: "desc",
 	})
 	if err != nil {
 		t.Fatalf("AddSuborder error: %v", err)
 	}
-	if id != "654321" {
-		t.Errorf("id = %q, want 654321", id)
+	if created.ID != "654321" || created.SubID != "1783920184756234240" {
+		t.Errorf("created = %+v, want id=654321 subId=1783920184756234240", created)
 	}
 	if gotBody["orderId"] != "123456" || gotBody["name"] != "[HIGH] SQL 注入" {
 		t.Errorf("unexpected payload: %v", gotBody)
@@ -277,5 +278,123 @@ func TestNormName(t *testing.T) {
 	// 已知缺口：全角空格 U+3000 不属于 Go 正则 \s 的字符类，当前实现无法剥离。
 	if got := NormName("越 权"); got != "越权" {
 		t.Logf("NormName did not strip full-width space (got %q); known limitation", got)
+	}
+}
+
+func TestTokenSubject(t *testing.T) {
+	payload := base64.RawURLEncoding.EncodeToString([]byte(`{"sub":"23001056","exp":1798162391}`))
+	jwt := "eyJhbGciOiJIUzUxMiJ9." + payload + ".sig"
+	if got := TokenSubject(jwt); got != "23001056" {
+		t.Fatalf("TokenSubject(jwt) = %q, want 23001056", got)
+	}
+	if got := TokenSubject("Bearer " + jwt); got != "23001056" {
+		t.Fatalf("TokenSubject(Bearer jwt) = %q, want 23001056", got)
+	}
+	numPayload := base64.RawURLEncoding.EncodeToString([]byte(`{"sub":23001057}`))
+	if got := TokenSubject("a." + numPayload + ".b"); got != "23001057" {
+		t.Fatalf("TokenSubject(numeric sub) = %q, want 23001057", got)
+	}
+	for _, bad := range []string{"", "opaque-token", "a.b.c", "a.!!!.c"} {
+		if got := TokenSubject(bad); got != "" {
+			t.Errorf("TokenSubject(%q) = %q, want empty", bad, got)
+		}
+	}
+}
+
+func TestListProcessSuborders(t *testing.T) {
+	var gotBody map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/vul/suborder/getVulSuborderListByProcessId" {
+			http.NotFound(w, r)
+			return
+		}
+		_ = json.NewDecoder(r.Body).Decode(&gotBody)
+		writeJSON(w, map[string]any{"code": 200, "data": map[string]any{
+			"total": 2,
+			"list": []any{
+				map[string]any{"id": 723923, "name": "[HIGH] 漏洞 A", "level": 2, "ip": "a.example.com",
+					"assetName": "a.example.com", "status": 2, "validateResult": nil, "vulClassify": "WEB漏洞"},
+				map[string]any{"id": 723924, "name": "[HIGH] 漏洞 B", "level": 2, "ip": "a.example.com",
+					"assetName": "a.example.com", "status": 4, "validateResult": true, "vulClassify": "WEB漏洞"},
+			},
+		}})
+	}))
+	defer srv.Close()
+
+	rows, err := newTestClient(srv.URL).ListProcessSuborders(context.Background(), "43184")
+	if err != nil {
+		t.Fatalf("ListProcessSuborders: %v", err)
+	}
+	if len(rows) != 2 {
+		t.Fatalf("got %d rows, want 2", len(rows))
+	}
+	if rows[0].ID != "723923" || rows[0].Status != "2" || rows[0].ValidateResult != nil {
+		t.Errorf("row0 = %+v", rows[0])
+	}
+	if rows[1].ID != "723924" || rows[1].ValidateResult == nil || !*rows[1].ValidateResult {
+		t.Errorf("row1 = %+v", rows[1])
+	}
+	if gotBody["processId"] != "43184" || gotBody["tabName"] != "process" {
+		t.Errorf("payload = %v", gotBody)
+	}
+	if gotBody["pageSize"] != float64(200) {
+		t.Errorf("pageSize = %v, want 200", gotBody["pageSize"])
+	}
+}
+
+func TestAuditProcessOrderPayload(t *testing.T) {
+	var gotPath string
+	var gotBody map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath = r.URL.Path
+		_ = json.NewDecoder(r.Body).Decode(&gotBody)
+		writeJSON(w, map[string]any{"code": 200, "data": map[string]any{"validateResult": true}})
+	}))
+	defer srv.Close()
+
+	err := newTestClient(srv.URL).AuditProcessOrder(context.Background(), "43184", "723923", "23001056", false, "<p>仍可复现</p>")
+	if err != nil {
+		t.Fatalf("AuditProcessOrder: %v", err)
+	}
+	if gotPath != "/api/vul/process/auditProcessOrder" {
+		t.Errorf("path = %q", gotPath)
+	}
+	if gotBody["processId"] != float64(43184) || gotBody["auditorId"] != "23001056" ||
+		gotBody["validateResult"] != false || gotBody["validateRemark"] != "<p>仍可复现</p>" {
+		t.Errorf("payload = %v", gotBody)
+	}
+	if list, ok := gotBody["suborderIdList"].([]any); !ok || len(list) != 1 || list[0] != float64(723923) {
+		t.Errorf("suborderIdList = %v", gotBody["suborderIdList"])
+	}
+	if list, ok := gotBody["processIdList"].([]any); !ok || len(list) != 1 || list[0] != float64(43184) {
+		t.Errorf("processIdList = %v", gotBody["processIdList"])
+	}
+}
+
+func TestAuditProcessOrdersBatchPayload(t *testing.T) {
+	var gotBody map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewDecoder(r.Body).Decode(&gotBody)
+		writeJSON(w, map[string]any{"code": 200})
+	}))
+	defer srv.Close()
+	// 重复 id 去重，保持请求顺序；validateResult/remark 对整批子单生效。
+	err := newTestClient(srv.URL).AuditProcessOrders(context.Background(), "43184",
+		[]string{"723923", "723924", "723923", " 723925 "}, "23001056", true, "<p>已修复</p>")
+	if err != nil {
+		t.Fatalf("AuditProcessOrders: %v", err)
+	}
+	list, ok := gotBody["suborderIdList"].([]any)
+	if !ok || len(list) != 3 || list[0] != float64(723923) || list[1] != float64(723924) || list[2] != float64(723925) {
+		t.Fatalf("suborderIdList = %v", gotBody["suborderIdList"])
+	}
+	if gotBody["validateResult"] != true || gotBody["validateRemark"] != "<p>已修复</p>" {
+		t.Fatalf("payload = %v", gotBody)
+	}
+	if err := newTestClient(srv.URL).AuditProcessOrders(context.Background(), "43184", nil, "23001056", true, "x"); err == nil {
+		t.Fatal("empty suborder list accepted")
+	}
+	if err := newTestClient(srv.URL).AuditProcessOrders(context.Background(), "43184", []string{"1", "abc"}, "23001056", true, "x"); err == nil {
+		t.Fatal("non-numeric suborder id accepted")
 	}
 }

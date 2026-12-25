@@ -647,7 +647,12 @@ function TaskDetailInner() {
           <FindingsTab taskId={id} />
         </TabsContent>
         <TabsContent value="retests" className="mt-0">
-          <RetestsTab key={id} taskId={id} />
+          <RetestsTab
+            key={id}
+            taskId={id}
+            sectsyncOrderId={searchParams.get("sectsync_order") ?? ""}
+            initialProcessId={searchParams.get("process_id") ?? ""}
+          />
         </TabsContent>
         <TabsContent value="sectsync" className="mt-0">
           <SectsyncTab key={id} taskId={id} />

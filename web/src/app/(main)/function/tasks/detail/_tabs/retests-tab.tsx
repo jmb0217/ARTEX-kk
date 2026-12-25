@@ -34,7 +34,9 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { type UITranslate, useUITranslation } from "@/i18n/use-ui-translation";
 import { api } from "@/lib/api";
 import { SEVERITY_FILTER_OPTIONS, statusMeta } from "@/lib/status";
-import type { Finding, FindingStatus, FindingsPage, Severity } from "@/lib/types";
+import type { Finding, FindingStatus, FindingsPage, SectsyncRetestContext, Severity } from "@/lib/types";
+
+import { SectsyncRetestPanel } from "./sectsync-retest-panel";
 
 const PAGE_SIZE = 20;
 
@@ -60,8 +62,24 @@ function findingLabel(finding: Finding, ui: UITranslate) {
   return finding.name?.trim() || finding.vulnclass.trim() || ui("screen.54b89f90127458");
 }
 
-export function RetestsTab({ taskId }: { taskId: string }) {
+export function RetestsTab({
+  taskId,
+  sectsyncOrderId = "",
+  initialProcessId = "",
+}: {
+  taskId: string;
+  sectsyncOrderId?: string;
+  initialProcessId?: string;
+}) {
   const { ui } = useUITranslation();
+
+  // 从 SECTS 工单复测面板匹配到的 finding → 验证子单上下文；手动在列表里
+  // 选中漏洞发起复测时也带上它，复测结束后才能自动回填到对应子单。
+  const [sectsyncContexts, setSectsyncContexts] = React.useState<Map<string, SectsyncRetestContext>>(new Map());
+  const sectsyncContextsRef = React.useRef(sectsyncContexts);
+  React.useEffect(() => {
+    sectsyncContextsRef.current = sectsyncContexts;
+  }, [sectsyncContexts]);
 
   const { t } = useTranslation();
   const [page, setPage] = React.useState(1);
@@ -167,7 +185,10 @@ export function RetestsTab({ taskId }: { taskId: string }) {
               total: Math.max(0, cur.total - 1),
             };
           }
-          return { ...cur, items: cur.items.map((x) => (x.finding_id === handle ? { ...x, status: updated.status } : x)) };
+          return {
+            ...cur,
+            items: cur.items.map((x) => (x.finding_id === handle ? { ...x, status: updated.status } : x)),
+          };
         });
         toast.success(ui("screen.96d69e2bc13dcd", { v0: statusMeta("finding", next, t).label }));
       } catch (e) {
@@ -216,7 +237,7 @@ export function RetestsTab({ taskId }: { taskId: string }) {
           const id = ids[cursor];
           cursor += 1;
           try {
-            const result = await api.startFindingRetest(id, notes);
+            const result = await api.startFindingRetest(id, notes, sectsyncContextsRef.current.get(id));
             if (result.created) state.started += 1;
             else state.skipped += 1;
           } catch {
@@ -262,8 +283,19 @@ export function RetestsTab({ taskId }: { taskId: string }) {
     }
   }, [batchCounting, batchRun, collectBatchTargets, ui]);
 
+  const selectedSectsync = selected ? sectsyncContexts.get(String(selected.finding_id || selected.id)) : undefined;
+  const sectsyncRecordID = Number(sectsyncOrderId);
+
   return (
     <div className="flex flex-col gap-4">
+      {Number.isFinite(sectsyncRecordID) && sectsyncRecordID > 0 ? (
+        <SectsyncRetestPanel
+          recordId={sectsyncRecordID}
+          initialProcessId={initialProcessId}
+          onContextsChange={setSectsyncContexts}
+          onStarted={refresh}
+        />
+      ) : null}
       <div className="flex flex-wrap items-center gap-3">
         <ToggleGroup
           type="single"
@@ -460,6 +492,7 @@ export function RetestsTab({ taskId }: { taskId: string }) {
               key={selected.id}
               findingId={selected.finding_id || selected.id}
               findingName={findingLabel(selected, ui)}
+              sectsync={selectedSectsync}
               onCompleted={refresh}
             />
           </div>

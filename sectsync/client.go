@@ -3,6 +3,7 @@ package sectsync
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -98,6 +99,31 @@ func (c *Client) post(ctx context.Context, path string, payload any) (map[string
 		}
 	}
 	return out, nil
+}
+
+// TokenSubject returns the employee id embedded in a SECTS page token (JWT
+// "sub" claim), or "" when the token is not a decodable JWT. The signature is
+// not verified here: the platform checks it on the probe request, this helper
+// only tells us which userId to pass to PrincipalName when none was supplied.
+func TokenSubject(token string) string {
+	token = strings.TrimSpace(token)
+	token = strings.TrimPrefix(token, "Bearer ")
+	token = strings.TrimSpace(token)
+	parts := strings.Split(token, ".")
+	if len(parts) < 2 {
+		return ""
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(strings.TrimRight(parts[1], "="))
+	if err != nil {
+		return ""
+	}
+	var claims struct {
+		Sub any `json:"sub"`
+	}
+	if err := json.Unmarshal(raw, &claims); err != nil {
+		return ""
+	}
+	return idString(claims.Sub)
 }
 
 // PrincipalName resolves the display name for a user id (工号).
@@ -203,8 +229,17 @@ type SuborderPayload struct {
 	ScannerTypes string
 }
 
-// AddSuborder writes one finding into an order and returns the suborder id.
-func (c *Client) AddSuborder(ctx context.Context, orderID string, s SuborderPayload) (string, error) {
+// SuborderCreated is the identity of a platform suborder returned by
+// suborder/createAndUpdate. ID is the numeric primary key (used in
+// suborderIdList for validation audit) and SubID is the snowflake business id.
+type SuborderCreated struct {
+	ID    string
+	SubID string
+}
+
+// AddSuborder writes one finding into an order and returns the created
+// suborder identity (ID / SubID may be empty if the platform omitted them).
+func (c *Client) AddSuborder(ctx context.Context, orderID string, s SuborderPayload) (SuborderCreated, error) {
 	if s.VulnClassify == "" {
 		s.VulnClassify = "WEB漏洞"
 	}
@@ -230,19 +265,24 @@ func (c *Client) AddSuborder(ctx context.Context, orderID string, s SuborderPayl
 	}
 	out, err := c.post(ctx, "/api/vulAndRegulatoryManual/suborder/createAndUpdate", payload)
 	if err != nil {
-		return "", err
+		return SuborderCreated{}, err
 	}
 	// 响应文档：data 是入库后的子显差对象（data.id 数字主键、data.subId 业务编号）。
-	// 解析不到 id 不算失败：平台已按 code=200 建好子单，调用方只做计数。
+	// 解析不到 id 不算失败：平台已按 code=200 建好子单，调用方只做计数/回退匹配。
+	var res SuborderCreated
 	if data, ok := out["data"].(map[string]any); ok {
-		if id := firstID(data, "id", "subId"); id != "" {
-			return id, nil
+		res.ID = idString(data["id"])
+		res.SubID = idString(data["subId"])
+	}
+	if res.ID == "" {
+		res.ID = idString(out["data"])
+	}
+	if res.ID == "" && res.SubID == "" {
+		if data, ok := out["data"].(map[string]any); ok {
+			res.ID = firstID(data, "subOrderId", "suborderId")
 		}
 	}
-	if id := firstID(out, "data", "id", "subId"); id != "" {
-		return id, nil
-	}
-	return "", nil
+	return res, nil
 }
 
 // RemoteSuborder is one suborder row returned by the verification query.
@@ -309,6 +349,182 @@ func (c *Client) ListSuborders(ctx context.Context, orderID string) ([]RemoteSub
 		}
 	}
 	return out, nil
+}
+
+// ProcessSuborder is one row returned by getVulSuborderListByProcessId
+// (the suborders a system owner submitted for this verification process).
+type ProcessSuborder struct {
+	ID             string
+	SubID          string
+	Name           string
+	Level          string
+	IP             string
+	AssetName      string
+	VulClassify    string
+	VerifyMode     string
+	Status         string
+	ValidateResult *bool
+	OtherSolution  string
+}
+
+func stringValue(v any) string {
+	switch x := v.(type) {
+	case string:
+		return x
+	case json.Number:
+		return x.String()
+	case float64:
+		return strconv.FormatFloat(x, 'f', -1, 64)
+	case bool:
+		return strconv.FormatBool(x)
+	case nil:
+		return ""
+	default:
+		return fmt.Sprintf("%v", x)
+	}
+}
+
+func optionalBool(v any) *bool {
+	switch x := v.(type) {
+	case bool:
+		b := x
+		return &b
+	case string:
+		switch strings.ToLower(strings.TrimSpace(x)) {
+		case "true", "1":
+			b := true
+			return &b
+		case "false", "0":
+			b := false
+			return &b
+		}
+	case float64:
+		b := x != 0
+		return &b
+	case json.Number:
+		if n, err := x.Int64(); err == nil {
+			b := n != 0
+			return &b
+		}
+	}
+	return nil
+}
+
+// ListProcessSuborders fetches all suborders of a verification process
+// (getVulSuborderListByProcessId). It asks for a large page and still pages
+// through total, so a process with more than one page is not truncated.
+func (c *Client) ListProcessSuborders(ctx context.Context, processID string) ([]ProcessSuborder, error) {
+	const pageSize = 200
+	var out []ProcessSuborder
+	for page := 1; ; page++ {
+		body, err := c.post(ctx, "/api/vul/suborder/getVulSuborderListByProcessId",
+			map[string]any{
+				"processId": processID,
+				"pageNum":   page,
+				"pageSize":  pageSize,
+				"tabName":   "process",
+			})
+		if err != nil {
+			return nil, err
+		}
+		var items []any
+		total := 0
+		switch data := body["data"].(type) {
+		case map[string]any:
+			for _, key := range []string{"list", "records", "rows"} {
+				if v, ok := data[key].([]any); ok {
+					items = v
+					break
+				}
+			}
+			if t, ok := data["total"].(float64); ok {
+				total = int(t)
+			} else if t := idString(data["total"]); t != "" {
+				if n, err := strconv.Atoi(t); err == nil {
+					total = n
+				}
+			}
+		case []any:
+			items = data
+		}
+		for _, it := range items {
+			m, ok := it.(map[string]any)
+			if !ok {
+				continue
+			}
+			row := ProcessSuborder{
+				ID:             idString(m["id"]),
+				SubID:          idString(m["subId"]),
+				Name:           stringValue(m["name"]),
+				Level:          stringValue(m["level"]),
+				IP:             stringValue(m["ip"]),
+				AssetName:      stringValue(m["assetName"]),
+				VulClassify:    stringValue(m["vulClassify"]),
+				VerifyMode:     stringValue(m["verifyMode"]),
+				Status:         stringValue(m["status"]),
+				OtherSolution:  stringValue(m["otherSolution"]),
+				ValidateResult: optionalBool(m["validateResult"]),
+			}
+			out = append(out, row)
+		}
+		if len(items) < pageSize {
+			break
+		}
+		if total > 0 && len(out) >= total {
+			break
+		}
+		if page >= 100 {
+			break
+		}
+	}
+	return out, nil
+}
+
+// AuditProcessOrder submits one suborder's verification result. validateResult
+// is a JSON boolean: true = 通过, false = 未通过. Sending numbers (1/2) is
+// coerced to true by the platform and marks every suborder as passed.
+// validateRemark is HTML, e.g. "<p>已修复</p>".
+func (c *Client) AuditProcessOrder(ctx context.Context, processID, suborderID, auditorID string, validateResult bool, validateRemark string) error {
+	return c.AuditProcessOrders(ctx, processID, []string{suborderID}, auditorID, validateResult, validateRemark)
+}
+
+// AuditProcessOrders submits the same verification result for several
+// suborders of one process in a single request. The platform sends one
+// notification for the whole request, so callers use this to aggregate
+// passing results (and failed groups sharing one remark).
+func (c *Client) AuditProcessOrders(ctx context.Context, processID string, suborderIDs []string, auditorID string, validateResult bool, validateRemark string) error {
+	pid, err := strconv.ParseInt(strings.TrimSpace(processID), 10, 64)
+	if err != nil || pid <= 0 {
+		return fmt.Errorf("SECTS processId 非法：%q", processID)
+	}
+	if len(suborderIDs) == 0 {
+		return fmt.Errorf("SECTS 子单 id 列表不能为空")
+	}
+	sids := make([]int64, 0, len(suborderIDs))
+	seen := map[int64]bool{}
+	for _, raw := range suborderIDs {
+		sid, err := strconv.ParseInt(strings.TrimSpace(raw), 10, 64)
+		if err != nil || sid <= 0 {
+			return fmt.Errorf("SECTS 子单 id 非法：%q", raw)
+		}
+		if seen[sid] {
+			continue
+		}
+		seen[sid] = true
+		sids = append(sids, sid)
+	}
+	payload := map[string]any{
+		"processId":              pid,
+		"processIdList":          []int64{pid},
+		"auditorId":              strings.TrimSpace(auditorID),
+		"suborderIdList":         sids,
+		"validateResult":         validateResult,
+		"validateRemark":         validateRemark,
+		"validateAttachmentName": "",
+		"validateAttachmentUrl":  "",
+	}
+	_, err = c.post(ctx, "/api/vul/process/auditProcessOrder", payload)
+	return err
 }
 
 // NormName strips all whitespace for the name comparison used by verification.

@@ -1734,7 +1734,7 @@ CREATE TABLE IF NOT EXISTS mcp_audit_log (
 -- SECTS 漏洞工单集成：一条工单(order)承载某次推送的多条漏洞子单(suborder)
 --   sectsync_orders  每次推送的同步记录：先落一行 creating，拿到平台
 --                    order_id 后回写；失败/校验不通过时也留在表里供追溯。
---                    平台侧的工单不可删，所以这里的记录只追加不删除。
+--                    平台侧工单不由本系统删除；本地记录允许用户手动删除。
 -- =====================================================================
 CREATE TABLE IF NOT EXISTS sectsync_orders (
     id BIGSERIAL PRIMARY KEY,
@@ -1777,6 +1777,59 @@ CREATE INDEX IF NOT EXISTS idx_sects_orders_created ON sectsync_orders(created_a
 --   空串 = 该任务未设置负责人，推送时要求先填写。
 -- =====================================================================
 ALTER TABLE tasks ADD COLUMN IF NOT EXISTS sectsync_user_id TEXT NOT NULL DEFAULT '';
+
+-- =====================================================================
+-- SECTS 工单集成：推送时每条漏洞对应的平台子单映射
+--   AddSuborder 返回 data.id（数字主键，用于验证接口的 suborderIdList）
+--   与 data.subId（雪花业务编号）。旧推送记录没有映射时按子单名回退匹配。
+-- =====================================================================
+CREATE TABLE IF NOT EXISTS sectsync_suborders (
+    id BIGSERIAL PRIMARY KEY,
+    sectsync_order_id BIGINT NOT NULL REFERENCES sectsync_orders(id) ON DELETE CASCADE,
+    order_id TEXT NOT NULL DEFAULT '',
+    finding_id BIGINT NOT NULL,
+    suborder_id TEXT NOT NULL DEFAULT '',
+    sub_id TEXT NOT NULL DEFAULT '',
+    name TEXT NOT NULL DEFAULT '',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_sects_subs_order_finding ON sectsync_suborders(sectsync_order_id, finding_id);
+CREATE INDEX IF NOT EXISTS idx_sects_subs_suborder ON sectsync_suborders(suborder_id);
+CREATE INDEX IF NOT EXISTS idx_sects_subs_finding ON sectsync_suborders(finding_id);
+
+-- =====================================================================
+-- SECTS 验证回填：复测记录与平台 process/suborder 的关联及回填状态
+--   status: pending（等待复测/回填）/ written（已回填）/ failed（复测或回填失败）/ skipped
+--   validate_result: 1=通过，2=未通过（本系统内部语义；提交 SECTS auditProcessOrder 时转换为平台取值）
+-- =====================================================================
+CREATE TABLE IF NOT EXISTS sectsync_retest_links (
+    id BIGSERIAL PRIMARY KEY,
+    retest_id BIGINT NOT NULL REFERENCES finding_retests(id) ON DELETE CASCADE,
+    record_id BIGINT REFERENCES sectsync_orders(id) ON DELETE SET NULL,
+    finding_id BIGINT NOT NULL,
+    process_id TEXT NOT NULL,
+    suborder_id TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','written','failed','skipped')),
+    validate_result INTEGER NOT NULL DEFAULT 0,
+    validate_remark TEXT NOT NULL DEFAULT '',
+    override_result INTEGER NOT NULL DEFAULT 0,
+    override_reason TEXT NOT NULL DEFAULT '',
+    override_by TEXT NOT NULL DEFAULT '',
+    override_at TIMESTAMPTZ,
+    auditor_id TEXT NOT NULL DEFAULT '',
+    error TEXT NOT NULL DEFAULT '',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    written_at TIMESTAMPTZ
+);
+ALTER TABLE sectsync_retest_links ADD COLUMN IF NOT EXISTS override_result INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE sectsync_retest_links ADD COLUMN IF NOT EXISTS override_reason TEXT NOT NULL DEFAULT '';
+ALTER TABLE sectsync_retest_links ADD COLUMN IF NOT EXISTS override_by TEXT NOT NULL DEFAULT '';
+ALTER TABLE sectsync_retest_links ADD COLUMN IF NOT EXISTS override_at TIMESTAMPTZ;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_sects_retest_links_unique ON sectsync_retest_links(retest_id, process_id, suborder_id);
+CREATE INDEX IF NOT EXISTS idx_sects_retest_links_process ON sectsync_retest_links(process_id, suborder_id, id DESC);
+CREATE INDEX IF NOT EXISTS idx_sects_retest_links_finding ON sectsync_retest_links(finding_id);
 
 -- =====================================================================
 -- SECTS 工单集成：推送记录补充域名与负责人

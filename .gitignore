@@ -29,6 +29,12 @@ web/public/demo-version.json
 # docs
 /docs/
 
+# 内网接口资料/技能包/本地验证截图（含内部系统信息或凭据，绝不提交）
+/vul-regulatory-manual-order-api.md
+/create-vuln-order*.zip
+/.tmp-report*.md
+/web/.verify-*.png
+
 # os
 .DS_Store
 Thumbs.db

@@ -166,3 +166,21 @@ func TestSectsyncOrderBackfillAndVerifyResult(t *testing.T) {
 		t.Fatal("invalid verify status accepted")
 	}
 }
+
+func TestSectsyncOrderDelete(t *testing.T) {
+	d := sectsyncDB(t)
+	ctx := t.Context()
+	o, err := d.InsertSectsyncOrder(ctx, &SectsyncOrder{Name: "sectsync-test-delete", Status: "failed"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := d.DeleteSectsyncOrder(ctx, o.ID); err != nil {
+		t.Fatalf("delete: %v", err)
+	}
+	if _, err := d.GetSectsyncOrder(ctx, o.ID); !errors.Is(err, ErrSectsyncOrderNotFound) {
+		t.Fatalf("record still exists after delete: %v", err)
+	}
+	if err := d.DeleteSectsyncOrder(ctx, o.ID); !errors.Is(err, ErrSectsyncOrderNotFound) {
+		t.Fatalf("second delete error = %v, want ErrSectsyncOrderNotFound", err)
+	}
+}

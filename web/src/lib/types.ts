@@ -812,6 +812,15 @@ export interface ActiveFindingRetest {
   status: "pending" | "running";
 }
 
+// 从 SECTS「去复测」流程发起复测时附带的验证上下文：复测完成后按
+// process_id + suborder_id 把结论回填到工单平台。
+export interface SectsyncRetestContext {
+  process_id: string;
+  suborder_id: string;
+  record_id?: number;
+  suborder_name?: string;
+}
+
 export interface FindingRetest {
   id: number;
   finding_id: number;

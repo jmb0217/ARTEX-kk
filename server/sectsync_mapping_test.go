@@ -104,10 +104,10 @@ func TestSectsyncSuborderPayloadMatchesSkill(t *testing.T) {
 		Report:    string(report),
 	}
 
-	if err := s.sectsyncAddFindingSuborder(context.Background(), client, row, f, "example.com", ""); err != nil {
+	if _, err := s.sectsyncAddFindingSuborder(context.Background(), client, row, f, "example.com", ""); err != nil {
 		t.Fatalf("suborder without notes: %v", err)
 	}
-	if err := s.sectsyncAddFindingSuborder(context.Background(), client, row, f, "example.com", "任务备注"); err != nil {
+	if _, err := s.sectsyncAddFindingSuborder(context.Background(), client, row, f, "example.com", "任务备注"); err != nil {
 		t.Fatalf("suborder with notes: %v", err)
 	}
 	if len(payloads) != 2 {
@@ -161,5 +161,42 @@ func TestSectsyncExcludedStatuses(t *testing.T) {
 		if sectsyncExcludedStatuses[st] {
 			t.Errorf("status %q should remain pushable", st)
 		}
+	}
+}
+
+func TestSectsyncCleanDomain(t *testing.T) {
+	cases := map[string]string{
+		"qysoss.haier.net":                   "qysoss.haier.net",
+		"qysoss.haier.net（契约锁）":              "qysoss.haier.net",
+		"qysoss.haier.net（契约锁":               "qysoss.haier.net",
+		" qysoss.haier.net 契约锁 ":             "qysoss.haier.net",
+		"qysoss.haier.net-契约锁":               "qysoss.haier.net",
+		"QYSOSS.HAIER.NET.":                  "qysoss.haier.net",
+		"https://A.Example.com:8443/a/b?q=1": "a.example.com",
+		"http://host.example.com/x":          "host.example.com",
+		"host.example.com:8080":              "host.example.com",
+		"host.example.com/path":              "host.example.com",
+		"10.0.0.5/24":                        "10.0.0.5",
+		"[2001:db8::1]:443":                  "2001:db8::1",
+		"2001:db8::1":                        "2001:db8::1",
+		"（无域名）":                              "",
+		"":                                   "",
+	}
+	for in, want := range cases {
+		if got := sectsyncCleanDomain(in); got != want {
+			t.Errorf("sectsyncCleanDomain(%q) = %q, want %q", in, got, want)
+		}
+	}
+	if got := sectsyncCleanDomainList("qysoss.haier.net, qysoss.haier.net（契约锁）"); got != "qysoss.haier.net" {
+		t.Errorf("clean list/dedupe = %q", got)
+	}
+	if got := sectsyncCleanDomainList("a.example.com, b.example.com"); got != "a.example.com, b.example.com" {
+		t.Errorf("distinct domains = %q", got)
+	}
+	if got := sectsyncAssetDomain(&db.Asset{Domain: "qysoss.haier.net（契约锁）"}); got != "qysoss.haier.net" {
+		t.Errorf("asset domain = %q", got)
+	}
+	if got := sectsyncOrderName("qysoss.haier.net（契约锁）, qysoss.haier.net"); got != "qysoss.haier.net系统存在安全漏洞" {
+		t.Errorf("order name = %q", got)
 	}
 }

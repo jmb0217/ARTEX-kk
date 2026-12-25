@@ -16,7 +16,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { type UITranslate, useUITranslation } from "@/i18n/use-ui-translation";
 import { api } from "@/lib/api";
-import type { FindingRetest } from "@/lib/types";
+import type { FindingRetest, SectsyncRetestContext } from "@/lib/types";
 
 const statusLabels = (ui: UITranslate) => ({
   pending: ui("screen.8c50c1341b8619"),
@@ -38,11 +38,13 @@ function active(r: FindingRetest) {
 export function FindingRetestPanel({
   findingId,
   findingName,
+  sectsync,
   readOnly = false,
   onCompleted,
 }: {
   findingId: string;
   findingName?: string;
+  sectsync?: SectsyncRetestContext;
   readOnly?: boolean;
   onCompleted?: () => void;
 }) {
@@ -179,6 +181,7 @@ export function FindingRetestPanel({
         <FindingRetestDialog
           findingId={findingId}
           findingName={findingName}
+          sectsync={sectsync}
           onClose={() => setOpen(false)}
           onStarted={(retest) => {
             requestSeq.current++;
