@@ -26,14 +26,20 @@ func (e *TokenExpiredError) Error() string {
 	return "SECTS token 过期或未登录：" + e.Msg
 }
 
-// Config is the page-mode integration profile stored in ARTEX settings.
+// Config is the SECTS integration profile stored in ARTEX settings.
 type Config struct {
 	Enabled bool   `json:"enabled"`
 	BaseURL string `json:"base_url"`
 	Token   string `json:"token,omitempty"`   // never serialized back to the UI
 	UserID  string `json:"user_id"`           // 工号
-	Mode    string `json:"mode"`              // "page" (JWT) now; "api" reserved
+	Mode    string `json:"mode"`              // "page" (JWT) or "api" (HMAC)
 	APIKey  string `json:"api_key,omitempty"` // reserved for the backend-API gate
+	// API mode (HMAC aggregated vulOrderCreate). AppSecret is never returned in plaintext.
+	APIBaseURL   string `json:"api_base_url,omitempty"`
+	APIAppID     string `json:"api_app_id,omitempty"`
+	APIAppSecret string `json:"api_app_secret,omitempty"`
+	CreatorID    string `json:"creator_id,omitempty"`
+	CreatorName  string `json:"creator_name,omitempty"`
 }
 
 // Client talks to the SECTS page API. Create one per request burst.

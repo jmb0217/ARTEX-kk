@@ -29,6 +29,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { type UITranslate, useUITranslation } from "@/i18n/use-ui-translation";
 import type { SectsyncOrderItem as SectsyncOrder } from "@/lib/api";
 import { api } from "@/lib/api";
+import { cn } from "@/lib/utils";
 
 // /api/sectsync/* 的响应契约。token 只回传脱敏掩码，明文永远不离开后端。
 // 工号是任务级的（见任务详情「漏洞推送」标签页），全局配置里没有。
@@ -39,6 +40,12 @@ type SectsyncConfig = {
   token_set: boolean;
   token_mask: string;
   has_api_key: boolean;
+  api_base_url: string;
+  api_app_id: string;
+  api_app_secret_set: boolean;
+  api_app_secret_mask: string;
+  creator_name: string;
+  creator_id: string;
 };
 
 type SectsyncOrderStatus = string;
@@ -90,8 +97,13 @@ function SettingsCard() {
   const [baseUrl, setBaseUrl] = React.useState("");
   const [token, setToken] = React.useState("");
   const [enabled, setEnabled] = React.useState(false);
-  // 模式取值必须与后端一致（仅接受 page/api），界面文案称「页面 Token」。
+  // 模式取值必须与后端一致（page=页面 JWT，api=HMAC 聚合接口）。
   const [mode, setMode] = React.useState("page");
+  const [apiBaseUrl, setApiBaseUrl] = React.useState("");
+  const [apiAppId, setApiAppId] = React.useState("");
+  const [apiAppSecret, setApiAppSecret] = React.useState("");
+  const [creatorId, setCreatorId] = React.useState("");
+  const [creatorName, setCreatorName] = React.useState("");
   const [saving, setSaving] = React.useState(false);
   const [checking, setChecking] = React.useState(false);
 
@@ -102,14 +114,24 @@ function SettingsCard() {
         setConfig(c);
         setBaseUrl(c.base_url ?? "");
         setEnabled(!!c.enabled);
-        // 模式选项里的后端 API 是预留闸口（待 SECTS 提供接口文档），界面只允许 JWT。
         setMode(c.mode === "api" ? "api" : "page");
+        setApiBaseUrl(c.api_base_url ?? "");
+        setApiAppId(c.api_app_id ?? "");
+        setCreatorId(c.creator_id ?? "");
+        setCreatorName(c.creator_name ?? "");
       })
       .catch((e) => toast.error(liveUI("sectsync.loadConfigFailed", { message: e.message })));
   }, [liveUI]);
 
   const save = async () => {
-    if (!baseUrl.trim()) return toast.error(ui("sectsync.baseUrl"));
+    if (mode === "page") {
+      if (!baseUrl.trim()) return toast.error(ui("sectsync.baseUrlRequired"));
+    } else {
+      if (!apiBaseUrl.trim()) return toast.error(ui("sectsync.apiBaseUrlRequired"));
+      if (!apiAppId.trim()) return toast.error(ui("sectsync.apiAppIdRequired"));
+      if (!apiAppSecret.trim() && !config?.api_app_secret_set) return toast.error(ui("sectsync.apiAppSecretRequired"));
+      if (!creatorId.trim()) return toast.error(ui("sectsync.apiCreatorIdRequired"));
+    }
     setSaving(true);
     try {
       await api.sectsyncSaveConfig({
@@ -117,11 +139,21 @@ function SettingsCard() {
         base_url: baseUrl.trim(),
         mode,
         token: token.trim(),
+        api_base_url: apiBaseUrl.trim(),
+        api_app_id: apiAppId.trim(),
+        api_app_secret: apiAppSecret.trim(),
+        creator_id: creatorId.trim(),
+        creator_name: creatorName.trim(),
       });
       toast.success(ui("sectsync.saved"));
       setToken("");
+      setApiAppSecret("");
       const c = await api.sectsyncConfig();
       setConfig(c);
+      setApiBaseUrl(c.api_base_url ?? "");
+      setApiAppId(c.api_app_id ?? "");
+      setCreatorId(c.creator_id ?? "");
+      setCreatorName(c.creator_name ?? "");
     } catch (e) {
       toast.error(liveUI("sectsync.saveFailed", { message: (e as Error).message }));
     } finally {
@@ -129,20 +161,41 @@ function SettingsCard() {
     }
   };
 
-  // 只校验 Token 是否有效：未输入新 Token 时校验已保存的，输入了新 Token 时
-  // 带上当前输入值一起测，不必先保存；工号由后端从 JWT sub 解析。
+  // 页面 Token 模式只校验 Token；API 模式没有无副作用的远端探测接口，这里校验 API 配置完整性。
   const checkToken = async () => {
-    if (!token.trim() && !config?.token_set) {
+    if (mode === "api") {
+      if (
+        !apiBaseUrl.trim() ||
+        !apiAppId.trim() ||
+        (!apiAppSecret.trim() && !config?.api_app_secret_set)
+      ) {
+        toast.error(ui("sectsync.apiConfigIncomplete"));
+        return;
+      }
+      if (!creatorId.trim()) {
+        toast.error(ui("sectsync.apiCreatorIdRequired"));
+        return;
+      }
+    } else if (!token.trim() && !config?.token_set) {
       toast.error(ui("sectsync.tokenRequired"));
       return;
     }
     setChecking(true);
     try {
       const r = await api.sectsyncTest(undefined, {
-        token: token.trim(),
-        base_url: baseUrl.trim(),
+        token: mode === "page" ? token.trim() : "",
+        base_url: mode === "page" ? baseUrl.trim() : "",
+        mode,
+        api_base_url: apiBaseUrl.trim(),
+        api_app_id: apiAppId.trim(),
+        api_app_secret: apiAppSecret.trim(),
+        creator_id: creatorId.trim(),
       });
-      toast.success(liveUI("sectsync.tokenValid", { name: r.user_name || r.user_id || "-" }));
+      if (mode === "api") {
+        toast.success(liveUI("sectsync.apiConfigValid", { name: r.user_name || r.user_id || "-" }));
+      } else {
+        toast.success(liveUI("sectsync.tokenValid", { name: r.user_name || r.user_id || "-" }));
+      }
     } catch (e) {
       toast.error(liveUI("sectsync.tokenInvalid", { message: (e as Error).message }));
     } finally {
@@ -150,69 +203,185 @@ function SettingsCard() {
     }
   };
 
+  const activeModeLabel = mode === "api" ? ui("sectsync.modeApi") : ui("sectsync.modeJwt");
+
   return (
     <Card>
       <CardHeader>
-        <CardTitle className="text-base">{ui("sectsync.configTitle")}</CardTitle>
-        <CardDescription>{ui("sectsync.configDescription")}</CardDescription>
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0 space-y-1.5">
+            <CardTitle className="text-base">{ui("sectsync.configTitle")}</CardTitle>
+            <CardDescription>{ui("sectsync.configDescription")}</CardDescription>
+          </div>
+          <div className="flex shrink-0 items-center gap-2">
+            <Button onClick={save} disabled={saving}>
+              {saving ? ui("sectsync.saving") : ui("sectsync.save")}
+            </Button>
+            <Button variant="outline" onClick={checkToken} disabled={checking}>
+              {checking
+                ? ui("sectsync.checkingToken")
+                : mode === "api"
+                  ? ui("sectsync.checkApiConfig")
+                  : ui("sectsync.checkToken")}
+            </Button>
+          </div>
+        </div>
       </CardHeader>
       <CardContent className="space-y-4">
-        <div className="space-y-1.5">
-          <Label htmlFor="sectsync-base-url">{ui("sectsync.baseUrl")}</Label>
-          <Input
-            id="sectsync-base-url"
-            placeholder="https://sectcs.example.com"
-            value={baseUrl}
-            onChange={(e) => setBaseUrl(e.target.value)}
-          />
-        </div>
-        <div className="space-y-1.5">
-          <Label htmlFor="sectsync-token">{ui("sectsync.token")}</Label>
-          <Input
-            id="sectsync-token"
-            type="password"
-            // 占位符提示后端已有的掩码；输入框永远不回显明文 token。
-            placeholder={
-              config?.token_set ? config.token_mask || ui("sectsync.tokenMasked") : ui("sectsync.tokenPlaceholder")
-            }
-            value={token}
-            onChange={(e) => setToken(e.target.value)}
-            autoComplete="new-password"
-          />
-        </div>
-        <div className="grid gap-3 md:grid-cols-2">
-          <div className="flex items-center gap-2">
-            <Switch id="sectsync-enabled" checked={enabled} onCheckedChange={setEnabled} />
-            <Label htmlFor="sectsync-enabled">{ui("sectsync.enabled")}</Label>
+        <div className="space-y-3 rounded-md border bg-muted/30 p-4">
+          <div className="grid gap-4 md:grid-cols-2 md:items-center">
+            <div className="flex items-center gap-3">
+              <Switch id="sectsync-enabled" checked={enabled} onCheckedChange={setEnabled} />
+              <Label htmlFor="sectsync-enabled">{ui("sectsync.enabled")}</Label>
+            </div>
+            <div className="space-y-1.5">
+              <Label>{ui("sectsync.mode")}</Label>
+              <RadioGroup
+                className="flex flex-wrap items-center gap-4"
+                value={mode}
+                onValueChange={(v) => {
+                  if (v === "page" || v === "api") setMode(v);
+                }}
+              >
+                <label className="flex items-center gap-1.5 text-sm" htmlFor="sectsync-mode-page">
+                  <RadioGroupItem value="page" id="sectsync-mode-page" />
+                  {ui("sectsync.modeJwt")}
+                </label>
+                <label className="flex items-center gap-1.5 text-sm" htmlFor="sectsync-mode-api">
+                  <RadioGroupItem value="api" id="sectsync-mode-api" />
+                  {ui("sectsync.modeApi")}
+                </label>
+              </RadioGroup>
+            </div>
           </div>
-          <div className="space-y-1.5">
-            <Label>{ui("sectsync.mode")}</Label>
-            <RadioGroup
-              className="flex items-center gap-4"
-              value={mode}
-              onValueChange={(v) => {
-                if (v === "page") setMode(v);
-              }}
-            >
-              <label className="flex items-center gap-1.5 text-sm" htmlFor="sectsync-mode-page">
-                <RadioGroupItem value="page" id="sectsync-mode-page" />
-                {ui("sectsync.modeJwt")}
-              </label>
-              {/* 后端 API 模式是预留闸口：SECTS 未提供接口文档前禁用，避免存下不可用的配置。 */}
-              <label className="flex items-center gap-1.5 text-muted-foreground text-sm" htmlFor="sectsync-mode-api">
-                <RadioGroupItem value="api" id="sectsync-mode-api" disabled />
-                {ui("sectsync.modeApi")}（{ui("sectsync.modeApiPending")}）
-              </label>
-            </RadioGroup>
-          </div>
+          <p className="text-muted-foreground text-xs">
+            {liveUI("sectsync.activeModeHint", { mode: activeModeLabel })}
+          </p>
         </div>
-        <div className="flex items-center gap-2">
-          <Button onClick={save} disabled={saving}>
-            {saving ? ui("sectsync.saving") : ui("sectsync.save")}
-          </Button>
-          <Button variant="outline" onClick={checkToken} disabled={checking}>
-            {checking ? ui("sectsync.checkingToken") : ui("sectsync.checkToken")}
-          </Button>
+
+        <div className="grid gap-4 lg:grid-cols-2">
+          <section
+            className={cn(
+              "space-y-3 rounded-md border p-4 transition-colors",
+              mode === "page" ? "border-primary bg-primary/5" : "bg-muted/10",
+            )}
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div className="space-y-1">
+                <h3 className="font-medium text-sm">{ui("sectsync.jwtSectionTitle")}</h3>
+                <p className="text-muted-foreground text-xs">{ui("sectsync.jwtSectionDescription")}</p>
+              </div>
+              <Badge
+                className={
+                  mode === "page"
+                    ? "bg-emerald-600 hover:bg-emerald-600"
+                    : "bg-muted text-muted-foreground hover:bg-muted"
+                }
+              >
+                {mode === "page" ? ui("sectsync.modeActive") : ui("sectsync.modeStandby")}
+              </Badge>
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="sectsync-base-url">{ui("sectsync.baseUrl")}</Label>
+              <Input
+                id="sectsync-base-url"
+                placeholder="https://sectcs.example.com"
+                value={baseUrl}
+                onChange={(e) => setBaseUrl(e.target.value)}
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="sectsync-token">{ui("sectsync.token")}</Label>
+              <Input
+                id="sectsync-token"
+                type="password"
+                // 占位符提示后端已有的掩码；输入框永远不回显明文 token。
+                placeholder={
+                  config?.token_set ? config.token_mask || ui("sectsync.tokenMasked") : ui("sectsync.tokenPlaceholder")
+                }
+                value={token}
+                onChange={(e) => setToken(e.target.value)}
+                autoComplete="new-password"
+              />
+            </div>
+          </section>
+
+          <section
+            className={cn(
+              "space-y-3 rounded-md border p-4 transition-colors",
+              mode === "api" ? "border-primary bg-primary/5" : "bg-muted/10",
+            )}
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div className="space-y-1">
+                <h3 className="font-medium text-sm">{ui("sectsync.apiSectionTitle")}</h3>
+                <p className="text-muted-foreground text-xs">{ui("sectsync.apiSectionDescription")}</p>
+              </div>
+              <Badge
+                className={
+                  mode === "api"
+                    ? "bg-emerald-600 hover:bg-emerald-600"
+                    : "bg-muted text-muted-foreground hover:bg-muted"
+                }
+              >
+                {mode === "api" ? ui("sectsync.modeActive") : ui("sectsync.modeStandby")}
+              </Badge>
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="sectsync-api-base-url">{ui("sectsync.apiBaseUrl")}</Label>
+              <Input
+                id="sectsync-api-base-url"
+                placeholder="http://sec-tickets-api.example.com"
+                value={apiBaseUrl}
+                onChange={(e) => setApiBaseUrl(e.target.value)}
+              />
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="space-y-1.5">
+                <Label htmlFor="sectsync-api-app-id">{ui("sectsync.apiAppId")}</Label>
+                <Input
+                  id="sectsync-api-app-id"
+                  value={apiAppId}
+                  onChange={(e) => setApiAppId(e.target.value)}
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="sectsync-api-app-secret">{ui("sectsync.apiAppSecret")}</Label>
+                <Input
+                  id="sectsync-api-app-secret"
+                  type="password"
+                  placeholder={
+                    config?.api_app_secret_set
+                      ? config.api_app_secret_mask || ui("sectsync.apiAppSecretMasked")
+                      : ui("sectsync.apiAppSecretPlaceholder")
+                  }
+                  value={apiAppSecret}
+                  onChange={(e) => setApiAppSecret(e.target.value)}
+                  autoComplete="new-password"
+                />
+              </div>
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="space-y-1.5">
+                <Label htmlFor="sectsync-creator-id">{ui("sectsync.apiCreatorId")}</Label>
+                <Input
+                  id="sectsync-creator-id"
+                  placeholder={ui("sectsync.apiCreatorIdPlaceholder")}
+                  value={creatorId}
+                  onChange={(e) => setCreatorId(e.target.value)}
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="sectsync-creator-name">{ui("sectsync.apiCreatorName")}</Label>
+                <Input
+                  id="sectsync-creator-name"
+                  placeholder={ui("sectsync.apiCreatorNamePlaceholder")}
+                  value={creatorName}
+                  onChange={(e) => setCreatorName(e.target.value)}
+                />
+              </div>
+            </div>
+          </section>
         </div>
       </CardContent>
     </Card>
@@ -405,7 +574,7 @@ function OrdersCard() {
                     )}
                   </TableCell>
                   <TableCell className="whitespace-nowrap">{order.domain || "—"}</TableCell>
-                  <TableCell className="whitespace-nowrap">{order.principal_name || "—"}</TableCell>
+                  <TableCell className="whitespace-nowrap">{order.principal_name || order.principal_id || "—"}</TableCell>
                   <TableCell className="whitespace-nowrap tabular-nums">{order.principal_id || "—"}</TableCell>
                   <TableCell>
                     <StatusBadge status={order.status} error={order.error} />

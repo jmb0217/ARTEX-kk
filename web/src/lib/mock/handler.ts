@@ -2840,7 +2840,20 @@ function route(m: string, path: string, seg: string[], q: URLSearchParams, b: Re
 
   // ── sectsync（demo：未配置、无推送记录）──
   if (path === "/sectsync/config")
-    return { enabled: false, base_url: "", user_id: "", mode: "page", token_set: false, token_mask: "", has_api_key: false };
+    return {
+      enabled: false,
+      base_url: "",
+      mode: "page",
+      token_set: false,
+      token_mask: "",
+      has_api_key: false,
+      api_base_url: "",
+      api_app_id: "",
+      api_app_secret_set: false,
+      api_app_secret_mask: "",
+      creator_name: "",
+      creator_id: "",
+    };
   if (path === "/sectsync/orders") return { orders: [] };
 
   // ── skills ──

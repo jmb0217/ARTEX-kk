@@ -1053,7 +1053,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/sectsync/config", s.sectsyncGetConfig)
 	mux.HandleFunc("PUT /api/sectsync/config", s.sectsyncPutConfig)
 	mux.HandleFunc("POST /api/sectsync/test", s.sectsyncTest)
-	mux.HandleFunc("POST /api/sectsync/push", s.sectsyncPush)
+	mux.HandleFunc("POST /api/sectsync/push", s.sectsyncPushDispatch)
 	mux.HandleFunc("POST /api/sectsync/orders/{id}/verify", s.sectsyncVerify)
 	mux.HandleFunc("DELETE /api/sectsync/orders/{id}", s.sectsyncDeleteOrder)
 	mux.HandleFunc("POST /api/sectsync/process/suborders", s.sectsyncProcessSuborders)

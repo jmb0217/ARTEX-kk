@@ -1933,18 +1933,61 @@ export const api = {
       token_set: boolean;
       token_mask: string;
       has_api_key: boolean;
+      api_base_url: string;
+      api_app_id: string;
+      api_app_secret_set: boolean;
+      api_app_secret_mask: string;
+      creator_name: string;
+      creator_id: string;
     }>("/sectsync/config"),
-  // token / api_key 缺省或留空 = 保持后端已存的值不变。工号是任务级的，不在此配置里。
-  sectsyncSaveConfig: (body: { enabled: boolean; base_url: string; mode: string; token?: string; api_key?: string }) =>
-    put<{ enabled: boolean; base_url: string; mode: string }>("/sectsync/config", body),
+  // token / api_key / api_app_secret 缺省或留空 = 保持后端已存的值不变。工号是任务级的，不在此配置里。
+  sectsyncSaveConfig: (body: {
+    enabled: boolean;
+    base_url: string;
+    mode: string;
+    token?: string;
+    api_key?: string;
+    api_base_url?: string;
+    api_app_id?: string;
+    api_app_secret?: string;
+    creator_id?: string;
+    creator_name?: string;
+  }) =>
+    put<{
+      enabled: boolean;
+      base_url: string;
+      mode: string;
+      api_base_url?: string;
+      api_app_id?: string;
+      api_app_secret_set?: boolean;
+      api_app_secret_mask?: string;
+      creator_id?: string;
+      creator_name?: string;
+    }>("/sectsync/config", body),
   // 连通性/Token 校验。任务页会带工号；全局设置页不传工号时由后端从
   // 页面 JWT 的 sub 解析。token/base_url 用于在保存前临时覆盖已存配置。
-  sectsyncTest: (userId?: string, overrides?: { token?: string; base_url?: string }) => {
+  sectsyncTest: (
+    userId?: string,
+    overrides?: {
+      token?: string;
+      base_url?: string;
+      mode?: string;
+      api_base_url?: string;
+      api_app_id?: string;
+      api_app_secret?: string;
+      creator_id?: string;
+    },
+  ) => {
     const body: Record<string, string> = {};
     if (userId?.trim()) body.user_id = userId.trim();
     if (overrides?.token?.trim()) body.token = overrides.token.trim();
     if (overrides?.base_url?.trim()) body.base_url = overrides.base_url.trim();
-    return post<{ ok: boolean; user_name: string; user_id?: string }>("/sectsync/test", body);
+    if (overrides?.mode?.trim()) body.mode = overrides.mode.trim();
+    if (overrides?.api_base_url?.trim()) body.api_base_url = overrides.api_base_url.trim();
+    if (overrides?.api_app_id?.trim()) body.api_app_id = overrides.api_app_id.trim();
+    if (overrides?.api_app_secret?.trim()) body.api_app_secret = overrides.api_app_secret.trim();
+    if (overrides?.creator_id?.trim()) body.creator_id = overrides.creator_id.trim();
+    return post<{ ok: boolean; user_name: string; user_id?: string; api_mode?: boolean }>("/sectsync/test", body);
   },
   // task_id / finding_ids 必须是 number：后端结构体是 int64/[]int64，
   // 传字符串会让 json 解码直接失败（400 请求格式错误），推送根本进不了业务逻辑。

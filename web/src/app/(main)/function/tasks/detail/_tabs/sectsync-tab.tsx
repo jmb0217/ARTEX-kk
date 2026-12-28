@@ -143,7 +143,17 @@ export function SectsyncTab({ taskId }: { taskId: string }) {
     // 配置缺失时推送按钮旁给提示；配置接口失败不阻塞页面其余部分。
     api
       .sectsyncConfig()
-      .then((c) => setConfigReady(!!c.enabled && !!c.token_set))
+      .then((c) => {
+        const ready =
+          c.mode === "api"
+            ? !!c.enabled &&
+              !!c.api_base_url &&
+              !!c.api_app_id &&
+              !!c.api_app_secret_set &&
+              !!c.creator_id
+            : !!c.enabled && !!c.token_set;
+        setConfigReady(ready);
+      })
       .catch(() => setConfigReady(false));
     // 回显任务已存的负责人工号；用户编辑后不再被覆盖。
     api
