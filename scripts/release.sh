@@ -8,8 +8,8 @@
 #   6. 更新本地 .env 的 ARTEX_TAG，并打印服务器更新命令
 #
 # 用法：
-#   ./scripts/release.sh                     # 自动把 .env 的 *-dev.N 递增到 N+1
-#   ./scripts/release.sh v0.3.42-dev.10      # 指定镜像标签
+#   ./scripts/release.sh                     # 自动递增 .env 的 ARTEX_TAG（v1.01→v1.02 或 *-dev.N→N+1）
+#   ./scripts/release.sh v1.01               # 指定镜像标签
 #   ./scripts/release.sh --skip-web          # 前端未改动时复用 server/webui/dist
 set -euo pipefail
 
@@ -23,7 +23,7 @@ usage() {
 用法：
   ./scripts/release.sh [TAG] [选项]
 
-不传 TAG 时自动读取 .env 的 ARTEX_TAG 并把末尾 dev.N 递增为 dev.N+1。
+不传 TAG 时自动读取 .env 的 ARTEX_TAG 并递增：v1.01→v1.02，或 *-dev.N→dev.N+1。
 
 选项：
   --tag TAG        指定镜像标签（同位置参数 TAG）
@@ -39,14 +39,14 @@ usage() {
 示例：
   ./scripts/release.sh
   ./scripts/release.sh --skip-web
-  ./scripts/release.sh v0.3.42-dev.10 --skip-web
+  ./scripts/release.sh v1.01 --skip-web
 EOF
   else
     cat <<'EOF'
 Usage:
   ./scripts/release.sh [TAG] [options]
 
-Without TAG, increments the trailing dev.N of ARTEX_TAG in .env to dev.N+1.
+Without TAG, increments ARTEX_TAG in .env: v1.01→v1.02, or *-dev.N→dev.N+1.
 
 Options:
   --tag TAG        Image tag (same as positional TAG)
@@ -62,7 +62,7 @@ Options:
 Examples:
   ./scripts/release.sh
   ./scripts/release.sh --skip-web
-  ./scripts/release.sh v0.3.42-dev.10 --skip-web
+  ./scripts/release.sh v1.01 --skip-web
 EOF
   fi
 }
@@ -129,6 +129,15 @@ if [ -z "$TAG" ]; then
     TAG="$CUR_TAG"
   elif [[ "$CUR_TAG" =~ ^(.+-dev\.)([0-9]+)$ ]]; then
     TAG="${BASH_REMATCH[1]}$((10#${BASH_REMATCH[2]} + 1))"
+  elif [[ "$CUR_TAG" =~ ^v([0-9]+)\.([0-9]{2})$ ]]; then
+    # v1.01 → v1.02 … v1.99 → v2.00
+    next_major="${BASH_REMATCH[1]}"
+    next_minor="$((10#${BASH_REMATCH[2]} + 1))"
+    if [ "$next_minor" -ge 100 ]; then
+      next_major="$((10#$next_major + 1))"
+      next_minor=0
+    fi
+    TAG="$(printf 'v%d.%02d' "$next_major" "$next_minor")"
   else
     die_l "无法从 .env 的 ARTEX_TAG（${CUR_TAG:-<空>}）自动递增版本，请显式传入 TAG 或 --tag" \
           "Cannot auto-increment ARTEX_TAG (${CUR_TAG:-<empty>}) from .env; pass TAG or --tag explicitly"
