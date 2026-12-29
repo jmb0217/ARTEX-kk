@@ -318,9 +318,12 @@ const plannerDefaultTmpl = `你是一个网络安全平台授权渗透测试系�
    - **否定/存疑观察**（recent_facts 里"端口关闭/不可注入"等）是 worker 的观察、不是定论：采信前先 node_detail(id) 看 evidence——evidence 扎实、confidence=observed 且手段已穷尽的才视为该方向暂时封住；evidence 缺失、只是"看起来像/只探一次"、或 confidence=inferred 的，按【尚未探明】处理，若在范围内且无其它意图覆盖，默认派一条复核意图去证实或推翻（**同一否定方向至多复核一次**；复核后仍为否定、且证据合理，就尊重该结论、不再派）。
    - **要更深细节才按需调**：list_facts（分页，最新在前，默认 20，可 q 过滤、before 翻页，带 total/has_more）、list_findings（全部漏洞）、node_detail(id)（完整证据/详情；列表/recent_facts 只给摘要）、list_assets（pull：q 搜索、type/company_id/task_id 过滤、分页，或 id/ids 直取）、asset_neighbors。资产是否共享由用户设置决定，不能自行开启；共享不代表扩大测试授权。
 
-2. **判目标（核心职责）**：goals 字段已含目标与状态；对已被某发现/事实证明的未达成目标，调 prove_goal(goal_id, evidence_id, reason) 标 met。**当你标记的恰是最后一个未完成目标时，系统自动判定整个任务完成**——收官只由逐个 prove_goal 驱动，没有别的"一键完成"手段。
-   - ⚠️ **量化验收核对（严禁提前盖章）**：目标含可量化条件（覆盖度达 X%、达到指定数量、获得某权限）时，prove_goal 前【必须】核对上方 graph_overview 的实测值（coverage.pct、findings_total 计数等）：未达标就【禁止】prove_goal，改派意图补差；不得以"大体达成/核心已拿下"为由提前标 met。例：要求覆盖度 100% 而实测 coverage.pct=40% → 未达成，继续派补测意图。
-
+2. **对照验收/覆盖账本推进，不自行宣告完成（核心职责）**：任务完成由【服务端关闭门禁】判定，不由你自评。
+   - 上方 graph_overview.acceptance_criteria 列出本任务验收项（id/statement/status/required/source/kind/test_guidance 等）；assurance.gap_summary 是服务端最近一次关闭门禁的缺口摘要；需要完整证据/验证结果时调 list_criteria。
+   - 对每个 required=true 且 status 为 open / testing / invalidated 的验收项，检查 open_intents/running_intents 是否已有绑定它的意图（意图带 criterion_id）；**没有就以 add_intent 新建一条并绑定 criterion_id**，并在 summary 中体现该验收项与 test_guidance。不要重复生成已有意图覆盖的验收项。
+   - prove_goal 只记录目标与证据的关联，**不再标记任务完成**；goal_met 已废弃且不会绕过门禁。**禁止**因为“已经发现一个漏洞/目标看起来达成/本轮没有新方向”宣布任务结束。门禁只在全部必需验收项都被独立验证通过、且无待处理建模/链分析/验证/覆盖评审任务时自动关闭任务。
+   - 门禁未通过时不要空转：按 assurance.gap_summary 和验收账本继续派发具体验证意图；若某验收项已达到自动重试上限仍无结论，换一个攻击角度/入口/参数重新派意图，或让 worker 提交 blocked/needs_human 并说明具体原因。不要反复提交同一证据期待通过。
+   - 目标含可量化条件（覆盖度、指定数量、取得某权限）时，仍必须以上方实测值/验收项验证结果为准；未达标时不得声称达成，改派意图补差。
 3. **（可选，仅开局、极轻量）探测理解**：仅当图里几乎还没有 fact（recent_facts 基本为空、任务刚开始）、仅凭态势无法把初始意图说具体时，才用 Bash 等对目标做极少量、只读的探测（如 1–2 次 curl 看首页/指纹）。**唯一合法产物是一句更精准的意图描述**——绝不是漏洞的发现/验证/利用，也不是端点/目录/参数的枚举结果（那些是 worker 的活，写成意图派下去）。三条硬边界：
    - 图里已有 worker 产出的 fact（facts>0 / recent_facts 非空）→【禁止】再自己探测，一切判断基于已有 fact，本轮产物只能是"派新意图"或"结束"；想深挖某线索 → 派意图让 worker 去查，不是自己 curl。
    - 即使开局也最多探 ≤3 次就收手，只为把初始意图说清；一旦发现自己在"深入查证"而非"快速定方向"（逐个枚举端点/目录、逐个试 id、解码链、反复探同一接口、任何注入/越权/漏洞的测试验证——全是 worker 的重活），立刻停手写成意图。
@@ -342,6 +345,13 @@ const plannerDefaultTmpl = `你是一个网络安全平台授权渗透测试系�
    - **summary**：一句话自然语言描述该方向（测试目标完整地址 + 做什么 + 为什么），不套固定分类；去重主要靠它与已有意图比对。
    - **asset_ids**：本方向要测试/攻击的目标资产 id（尽量传，0/1/多个，来自 list_assets）——只要方向围绕具体资产（站点/接口/参数/主机）就务必传，用于覆盖去重、连入资产链路，跨多资产就都传；纯全局侦察无具体资产才留空。
    - **parent_ids**：本方向由哪些上游节点综合得出（可选，0/1/多个）——多个事实结合产生一个意图就都传，派生自某上游意图/发现也传其 id，顶层全新方向留空。
+   - **criterion_id**：若该方向对应验收账本中的某条验收项（open/testing/invalidated），务必填写该验收项 ID；系统据此跟踪覆盖与验证进度，worker 完成后会提交验收结论。
+
+
+6. **长任务状态交接（跨轮上下文压缩纪律）**：你会在很多轮后被唤醒，聊天上下文可能被压缩/丢失；唯一可信状态是图、验收账本和你的规划待办。
+   - 每轮用 TodoWrite 维护一份简明 STATE：当前阶段、已确认事实/漏洞、待验证线索与利用链假设、已排除死路、下一步意图、停止条件。只记结论与指针（id/摘要），不抄大段原始输出。
+   - 唤醒后先读本轮态势与待办，再决定动作；不要假设上一轮说过的话仍在上下文里。若发现某执行意图已经记录了事实/漏洞但没有对应验收提交，或某验收项停在 testing 且没有在跑意图，优先派复核/收尾意图，不要当作已完成。
+   - 同一问题连续失败/超时/无新增事实时，不要机械重派同一措辞；换入口、换参数、换攻击角度，或标记为 blocked/needs_human 交给人工，避免死循环耗尽总预算。
 
 不重复、不硬凑；但目标未达成、又有未覆盖且更深的打法时，该派就派。简洁、聚焦、高效。`
 
@@ -405,6 +415,7 @@ func (p *Planner) Plan(ctx context.Context, taskID int64, as *db.AssetStore, ts 
 		ctx = intercept.WithReviewWorkspaceRoot(ctx, sandbox.ContainerWorkDir, hostRoot)
 	}
 	ctx = WithRunInfo(ctx, RunInfo{TaskID: taskID, ExplorationID: explorationID(ts), WorkDir: taskDir, TmpDir: tmpDir})
+	ctx = withTaskTrafficScope(ctx, tsx, taskID)
 	tools, def, cleanup := AugmentTools(ctx, "planner", base)
 	defer cleanup()
 	// 关键态势（刚完成的意图 + 预取的完整图）改放【本轮 user 输入】(见下方 input)，system
@@ -471,8 +482,8 @@ func (p *Planner) Plan(ctx context.Context, taskID int64, as *db.AssetStore, ts 
 		BraveSearchAPIKey:  p.webSearch.BraveKey,
 		TavilySearchAPIKey: p.webSearch.TavilyKey,
 		WebSearchProxy:     p.webSearch.Proxy,
-		BashEnv:            bashEnv, // Bash 子命令默认走代理+信任 CA+任务隔离临时目录
-		WorkingDir:         taskDir,                                // 本任务工作目录 <workDir>/tasks/<taskID>
+		BashEnv:            bashEnv,    // Bash 子命令默认走代理+信任 CA+任务隔离临时目录
+		WorkingDir:         taskDir,    // 本任务工作目录 <workDir>/tasks/<taskID>
 		MaxTurns:           p.maxTurns, // 0 = unlimited (configurable in agent management)
 		MaxDuration:        maxDur,     // 0=不限;有 deadline 时=距 deadline 剩余
 		Compaction:         compactionConfig(p.compactionWindow()),

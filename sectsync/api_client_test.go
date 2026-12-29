@@ -43,10 +43,10 @@ func TestAPIClientCreateVulOrderSignsAndParses(t *testing.T) {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"code":200,"message":"操作成功","data":{
-			"orderId":1716196,"subOrderCount":2,"status":1,
+			"orderId":100001,"subOrderCount":2,"status":1,
 			"subOrders":[
-				{"id":187,"subId":"2137379796927660034","name":"[HIGH] 子单1"},
-				{"id":188,"subId":"2137379796927660035","name":"[MEDIUM] 子单2"}
+				{"id":187,"subId":"2000000000000000001","name":"[HIGH] 子单1"},
+				{"id":188,"subId":"2000000000000000002","name":"[MEDIUM] 子单2"}
 			]
 		}}`))
 	}))
@@ -56,10 +56,10 @@ func TestAPIClientCreateVulOrderSignsAndParses(t *testing.T) {
 		Category:          2,
 		OrderName:         "example.com系统存在安全漏洞",
 		Source:            2,
-		PrincipalID:       "19012157",
+		PrincipalID:       "10001002",
 		Priority:          2,
-		SystemPrincipalID: "19012157",
-		CreatorID:         "23001056",
+		SystemPrincipalID: "10001002",
+		CreatorID:         "10001001",
 		CreatorName:       "下发者",
 		AttachmentName:    "",
 		FileID:            "",
@@ -122,10 +122,10 @@ func TestAPIClientCreateVulOrderSignsAndParses(t *testing.T) {
 	if body["source"] != float64(2) || body["priority"] != float64(2) || body["category"] != float64(2) {
 		t.Errorf("numeric fields wrong: %v", body)
 	}
-	if body["creatorId"] != "23001056" || body["creatorName"] != "下发者" {
+	if body["creatorId"] != "10001001" || body["creatorName"] != "下发者" {
 		t.Errorf("creator fields wrong: %v", body)
 	}
-	if body["principalId"] != "19012157" || body["systemPrincipalId"] != "19012157" {
+	if body["principalId"] != "10001002" || body["systemPrincipalId"] != "10001002" {
 		t.Errorf("principal fields wrong: %v", body)
 	}
 	if _, ok := body["fileId"].(string); !ok {
@@ -143,10 +143,10 @@ func TestAPIClientCreateVulOrderSignsAndParses(t *testing.T) {
 		t.Errorf("suborder fileId should be string, got %T", sub["fileId"])
 	}
 
-	if result.OrderID != "1716196" || result.SubOrderCount != 2 || result.Status != "1" {
+	if result.OrderID != "100001" || result.SubOrderCount != 2 || result.Status != "1" {
 		t.Errorf("result = %+v", result)
 	}
-	if len(result.SubOrders) != 2 || result.SubOrders[0].ID != "187" || result.SubOrders[1].SubID != "2137379796927660035" {
+	if len(result.SubOrders) != 2 || result.SubOrders[0].ID != "187" || result.SubOrders[1].SubID != "2000000000000000002" {
 		t.Errorf("suborder identities = %+v", result.SubOrders)
 	}
 }
@@ -184,14 +184,14 @@ func TestAPIClientErrors(t *testing.T) {
 
 func TestAPIClientAcceptsStringIDsAndMissingSuborderList(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte(`{"code":200,"data":{"orderId":"1716197","subOrderCount":"3","status":"1"}}`))
+		_, _ = w.Write([]byte(`{"code":200,"data":{"orderId":"100002","subOrderCount":"3","status":"1"}}`))
 	}))
 	defer srv.Close()
 	result, err := NewAPIClient(srv.URL, "app", "secret").CreateVulOrder(context.Background(), APIOrderPayload{})
 	if err != nil {
 		t.Fatalf("CreateVulOrder: %v", err)
 	}
-	if result.OrderID != "1716197" || result.SubOrderCount != 3 {
+	if result.OrderID != "100002" || result.SubOrderCount != 3 {
 		t.Fatalf("result = %+v", result)
 	}
 }

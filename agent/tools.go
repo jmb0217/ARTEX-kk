@@ -366,6 +366,55 @@ func (t *ToolSet) graphOverview() actool.CoreTool {
 // an empty context and always needs this first).
 func (t *ToolSet) graphOverviewData() map[string]any {
 	out := map[string]any{}
+	// Acceptance/coverage ledger summary. The planner/worker sees the exact
+	// obligations and latest server closure gaps every round, so it can schedule
+	// work for open criteria instead of guessing what completion requires.
+	if t.ts != nil && t.taskID > 0 {
+		if dbh := t.ts.DB(); dbh != nil {
+			ctx := context.Background()
+			if criteria, err := dbh.ListCriteria(ctx, t.taskID); err == nil {
+				entries := make([]map[string]any, 0, len(criteria))
+				open, resolved, required := 0, 0, 0
+				for _, c := range criteria {
+					if c.Required {
+						required++
+						if db.IsTerminalCriterionStatus(c.Status) {
+							resolved++
+						} else {
+							open++
+						}
+					}
+					e := map[string]any{
+						"id": c.ID, "statement": c.Statement, "status": c.Status, "required": c.Required,
+						"kind": c.Kind, "source": c.Source, "priority": c.Priority,
+						"vuln_class": c.VulnClass, "surface": c.Surface,
+						"attempt_count": c.AttemptCount,
+					}
+					if c.Proposal.Status != "" {
+						e["pending_proposal"] = c.Proposal.Status
+					}
+					if c.VerifierReason != "" {
+						e["verifier_reason"] = c.VerifierReason
+					}
+					if c.TestGuidance != "" {
+						e["test_guidance"] = c.TestGuidance
+					}
+					entries = append(entries, e)
+				}
+				out["acceptance_criteria"] = entries
+				out["acceptance_summary"] = map[string]any{
+					"total": len(criteria), "required": required, "resolved": resolved, "open": open,
+				}
+			}
+			if state, err := dbh.GetTaskAssurance(ctx, t.taskID); err == nil && state != nil {
+				a := map[string]any{"status": state.Status, "gap_summary": state.GapSummary, "generation": state.Generation}
+				if len(state.LastClosure) > 0 {
+					a["last_closure"] = state.LastClosure
+				}
+				out["assurance"] = a
+			}
+		}
+	}
 	// goals summary folded in so the planner needn't call list_goals each round.
 	goals, _ := t.ts.ListByKind(db.KindGoal, 100)
 	gsum := make([]map[string]any, 0, len(goals))
@@ -1032,10 +1081,11 @@ func (t *ToolSet) nodeDetail() actool.CoreTool {
 
 // intentItem 是 add_intent 批量/单条的一条探索方向。
 type intentItem struct {
-	Summary   string            `json:"summary"`
-	AssetIDs  []json.RawMessage `json:"asset_ids"`
-	ParentIDs []json.RawMessage `json:"parent_ids"`
-	Priority  int               `json:"priority"`
+	Summary     string            `json:"summary"`
+	AssetIDs    []json.RawMessage `json:"asset_ids"`
+	ParentIDs   []json.RawMessage `json:"parent_ids"`
+	Priority    int               `json:"priority"`
+	CriterionID json.RawMessage   `json:"criterion_id"`
 }
 
 // addOneIntent 创建一条意图节点并连上游血缘，返回 id。
@@ -1099,9 +1149,43 @@ func (t *ToolSet) addOneIntent(it intentItem) (int64, error) {
 	if len(anchors) > 0 {
 		payload["asset_ids"] = anchors
 	}
+	// Optional ledger binding: the planner can point an intent at a specific
+	// acceptance criterion. Validate ownership and refuse terminal criteria.
+	var criterion *db.Criterion
+	if cid := pid(it.CriterionID); cid > 0 {
+		taskID := t.taskID
+		if taskID <= 0 && t.ts != nil {
+			taskID, _ = t.ts.TaskID()
+		}
+		if taskID <= 0 || t.ts.DB() == nil {
+			return 0, fmt.Errorf("criterion_id 需要任务上下文")
+		}
+		c, err := t.ts.DB().GetCriterion(context.Background(), taskID, cid, "")
+		if err != nil {
+			return 0, err
+		}
+		if c == nil {
+			return 0, fmt.Errorf("criterion_id %d 不存在于本任务验收账本", cid)
+		}
+		if db.IsTerminalCriterionStatus(c.Status) {
+			return 0, fmt.Errorf("验收项 #%d 已结论（%s），不能为其新建意图；如证据已失效请先由系统重开", cid, c.Status)
+		}
+		criterion = c
+		payload["criterion_id"] = cid
+		payload["criterion_statement"] = c.Statement
+		if c.TestGuidance != "" {
+			payload["test_guidance"] = c.TestGuidance
+		}
+	}
 	id, err := t.ts.AddIntent(payload, priority, anchors, "planner")
 	if err != nil {
 		return 0, err
+	}
+	if criterion != nil {
+		if taskID := t.taskID; taskID > 0 && t.ts.DB() != nil {
+			_, _ = t.ts.DB().IncrementCriterionAttempts(context.Background(), taskID, criterion.ID)
+			_ = t.ts.DB().MarkCriterionTesting(context.Background(), taskID, criterion.ID)
+		}
 	}
 	// upstream lineage: link each (validated) fact/finding parent → this intent, so
 	// "multiple facts combine into one new intent" is expressible.
@@ -1121,13 +1205,15 @@ func (t *ToolSet) addOneIntent(it intentItem) (int64, error) {
 
 func (t *ToolSet) addIntent() actool.CoreTool {
 	return t.writeExpTool("add_intent", "生成【探索方向】写入 frontier，并连入探索链路。意图是开放的探索方向，不是固定类型——用 summary 一句话自由描述要探索/验证/利用什么。\n"+
-		"★优先批量：一轮筛出的多个新方向放进 intents 数组一次提交（比逐条调用省往返）。返回 ids 数组，与 intents 等长同序（失败项 id=0，详情见 errors）。单条则省略 intents 直接给顶层 summary。",
+		"★优先批量：一轮筛出的多个新方向放进 intents 数组一次提交（比逐条调用省往返）。返回 ids 数组，与 intents 等长同序（失败项 id=0，详情见 errors）。单条则省略 intents 直接给顶层 summary。\n"+
+		"验收账本中的未结项应尽量通过 criterion_id 绑定到意图（graph_overview.acceptance_criteria）；worker 完成后用 submit_criterion_result 提交证据等待独立验证。",
 		obj(map[string]any{
-			"intents":    map[string]any{"type": "array", "description": "【优先用这个】要新增的探索方向数组，按顺序处理。每个元素字段同下方顶层字段（summary/asset_ids/parent_ids/priority）。返回 ids 与本数组等长、同序。", "items": map[string]any{"type": "object"}},
-			"summary":    str("[单条] 一句话描述这个探索方向：做什么+为什么。已写清方向即可，不依赖资产 id。"),
-			"asset_ids":  map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "本方向要测试/攻击的【目标资产 id】（**尽量传**，0/1/多个；是 list_assets 返回的资产 id，不是探索节点 id）：这条探索方向针对哪些资产（站点/接口/参数/主机等）。只要方向围绕某些具体资产就务必传上——它是「这条探索打哪些目标」的结构化标记，用于覆盖去重、把意图连入资产链路。仅当纯全局侦察、确实没有具体目标资产时才留空。"},
-			"parent_ids": map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "上游锚点 id（可选，0/1/多个）：本方向由哪些【已确认的事实(fact)/发现(finding)】综合得出。**只能填已存在的 fact/finding 节点 id,不能填意图/目标/提示**——意图必须锚在已确认知识上,发现驱动而非凭空规划。多个事实共同产生一个新意图就传多个;顶层全新侦察方向请留空（会自动挂到任务起点 origin fact）。"},
-			"priority":   intp("优先级 0-10，默认5"),
+			"intents":      map[string]any{"type": "array", "description": "【优先用这个】要新增的探索方向数组，按顺序处理。每个元素字段同下方顶层字段（summary/asset_ids/parent_ids/priority）。返回 ids 与本数组等长、同序。", "items": map[string]any{"type": "object"}},
+			"summary":      str("[单条] 一句话描述这个探索方向：做什么+为什么。已写清方向即可，不依赖资产 id。"),
+			"asset_ids":    map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "本方向要测试/攻击的【目标资产 id】（**尽量传**，0/1/多个；是 list_assets 返回的资产 id，不是探索节点 id）：这条探索方向针对哪些资产（站点/接口/参数/主机等）。只要方向围绕某些具体资产就务必传上——它是「这条探索打哪些目标」的结构化标记，用于覆盖去重、把意图连入资产链路。仅当纯全局侦察、确实没有具体目标资产时才留空。"},
+			"parent_ids":   map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "上游锚点 id（可选，0/1/多个）：本方向由哪些【已确认的事实(fact)/发现(finding)】综合得出。**只能填已存在的 fact/finding 节点 id,不能填意图/目标/提示**——意图必须锚在已确认知识上,发现驱动而非凭空规划。多个事实共同产生一个新意图就传多个;顶层全新侦察方向请留空（会自动挂到任务起点 origin fact）。"},
+			"priority":     intp("优先级 0-10，默认5"),
+			"criterion_id": idp("可选：本意图对应的验收项 ID（来自 graph_overview.acceptance_criteria / list_criteria）。填写后系统会跟踪该验收项的测试次数，并提示 worker 按 test_guidance 执行并提交验收结论。intents 数组元素也可带 criterion_id。"),
 		}),
 		func(_ context.Context, in json.RawMessage) (actool.Result, error) {
 			var a struct {
@@ -1186,7 +1272,7 @@ func (t *ToolSet) listGoals() actool.CoreTool {
 }
 
 func (t *ToolSet) proveGoal() actool.CoreTool {
-	return t.writeExpTool("prove_goal", "当你判断某个发现/事实证明了某个目标达成时调用：把证据节点连到目标节点，并标记目标 met。",
+	return t.writeExpTool("prove_goal", "把证明某目标达成的发现/事实节点关联到目标节点。注意：服务端关闭门禁才是任务完成的唯一裁决者；本工具只记录目标证据关联，不会把任务直接收官。任务结束前应确保验收/覆盖账本（graph_overview.acceptance_criteria）中的必需项均已由独立验证通过。",
 		obj(map[string]any{
 			"goal_id":     idp("目标节点 id"),
 			"evidence_id": idp("证明它的发现/事实节点 id"),
@@ -1212,37 +1298,197 @@ func (t *ToolSet) proveGoal() actool.CoreTool {
 				return actool.Errorf("evidence_id 必须是本任务或直接关联任务的事实/漏洞节点"), nil
 			}
 			_ = t.ts.Link(ev, db.RelProves, goal)
-			_ = t.ts.SetNodeState(goal, "met")
-			// 每标记一个目标 met，就检查本任务是否【所有目标】都已 met；若是，自动判定
-			// 任务完成（置 GoalMet），无需再依赖模型显式调 goal_met。
-			if goals, err := t.ts.ListByKind(db.KindGoal, 1000); err == nil && len(goals) > 0 {
-				allMet := true
-				for _, g := range goals {
-					if g.State != "met" {
-						allMet = false
-						break
-					}
-				}
-				if allMet {
-					t.GoalMet = true
-					t.Reason = fmt.Sprintf("所有 %d 个目标均已 met（最后由 goal %d 触发）", len(goals), goal)
-					return actool.Text(fmt.Sprintf("goal %d marked met；本任务所有目标均已达成，任务自动判定完成", goal)), nil
-				}
-			}
-			return actool.Text(fmt.Sprintf("goal %d marked met", goal)), nil
+			// Never mark the task complete from a model self-report. The goal stays
+			// open until the server-side closure gate approves the ledger; the gate
+			// is the only authority allowed to set goals met and status done.
+			return actool.Text(fmt.Sprintf("evidence %d linked to goal %d；任务完成需服务端验收门禁通过（查看 graph_overview.acceptance_criteria / assurance.gap_summary）", ev, goal)), nil
 		})
 }
 
 func (t *ToolSet) goalMet() actool.CoreTool {
-	return writeTool("goal_met", "【立即结束整个任务】——仅当你确认任务的【全部目标都已真正达成、整体收官】时才调（注意是任务【整体】完成；仅仅达成了其中某一个目标/某一个漏洞【不算】——那种情况用 prove_goal 标记该目标即可）。⚠️它不是用来“结束本轮规划”的：本轮没有新意图要派、或在等 worker 产出，都【直接结束本轮即可，不要调本工具】（0 个意图是完全正常的）。正常判定优先用 prove_goal 逐个证明目标；goal_met 只是绕过逐个证明、直接从全局收官的手段。",
-		obj(map[string]any{"reason": str("达成理由（必须是目标真正达成的证据，不能是“本轮无新方向”这类结束本轮的理由）")}, "reason"),
+	return writeTool("goal_met", "【已废弃的旧收官入口】仅记录结项意向，不能直接结束任务。任务完成由服务端验收/覆盖门禁判定：必须先让 graph_overview.acceptance_criteria 中所有必需项经过 submit_criterion_result 提交并由独立验证器通过；未通过时门禁会列出缺口并继续运行。不要在还有 open/运行意图时调用；也不要把本工具当作结束本轮规划的方式。",
+		obj(map[string]any{"reason": str("结项意向说明（不会绕过服务端验收门禁）")}, "reason"),
 		func(_ context.Context, in json.RawMessage) (actool.Result, error) {
 			var a struct{ Reason string }
 			_ = json.Unmarshal(in, &a)
-			t.GoalMet = true
-			t.Reason = a.Reason
-			return actool.Text("acknowledged: goal marked met"), nil
+			_ = a
+			return actool.Text("acknowledged: closure request noted; the server-side acceptance gate is the sole authority and may keep the task running with remaining gaps"), nil
 		})
+}
+
+// --- acceptance ledger tools ---
+
+// listCriteria exposes the task's acceptance/coverage ledger to agents. It is a
+// read tool so the planner and workers can target specific open criteria rather
+// than guessing what the server gate considers necessary.
+func (t *ToolSet) listCriteria() actool.CoreTool {
+	return t.readExpTool("list_criteria", "查看本任务的验收/覆盖账本与关闭门禁状态：每条验收项的 statement/status/required/source/test_guidance/证据与验证结果，以及 assurance.gap_summary。规划时优先为 open/testing 的必需项创建意图（add_intent 传 criterion_id）；worker 完成后用 submit_criterion_result 提交证据等待独立验证。",
+		obj(map[string]any{}),
+		func(ctx context.Context, _ json.RawMessage) (actool.Result, error) {
+			taskID := t.taskID
+			if taskID <= 0 {
+				taskID, _ = t.ts.TaskID()
+			}
+			if taskID <= 0 || t.ts.DB() == nil {
+				return actool.Errorf("list_criteria 需要任务上下文"), nil
+			}
+			criteria, err := t.ts.DB().ListCriteria(ctx, taskID)
+			if err != nil {
+				return actool.Errorf(err.Error()), nil
+			}
+			model := map[string]any{"criteria": criteria}
+			if state, err := t.ts.DB().GetTaskAssurance(ctx, taskID); err == nil && state != nil {
+				model["assurance"] = state
+			}
+			return jsonResult(model)
+		})
+}
+
+type flexEvidenceRef struct {
+	Kind string          `json:"kind"`
+	ID   json.RawMessage `json:"id"`
+	Role string          `json:"role"`
+	Note string          `json:"note"`
+}
+
+func rawIDString(raw json.RawMessage) string {
+	if len(raw) == 0 {
+		return ""
+	}
+	var s string
+	if json.Unmarshal(raw, &s) == nil {
+		return strings.TrimSpace(s)
+	}
+	var n int64
+	if json.Unmarshal(raw, &n) == nil {
+		return strconv.FormatInt(n, 10)
+	}
+	return strings.Trim(strings.TrimSpace(string(raw)), `"`)
+}
+
+// submitCriterionResult submits a proposed conclusion for one acceptance
+// criterion. It never marks the criterion final: the server queues an independent
+// verifier job and returns a proposal revision. Workers must cite concrete
+// task-owned evidence; negative conclusions must also state tested surfaces and
+// the untested boundary; na/blocked/needs_human require a reason.
+func (t *ToolSet) submitCriterionResult() actool.CoreTool {
+	return t.writeExpTool("submit_criterion_result",
+		"提交一条验收项的执行结论，进入服务端独立验证队列（不会立即算完成）。status 取值：confirmed（确认漏洞/事实，需引用证据）、negative（在已测范围内未发现，需证据+tested_surfaces+untested_boundary+reason）、na（不适用，需 reason）、blocked（受阻，需 reason）、needs_human（需人工确认，需 reason）。evidence_refs 只能引用本任务内真实存在的 node（探索节点 id，fact 或 finding）/finding（独立漏洞记录 id）/traffic（绑定本任务漏洞的流量快照 id）；可先用 report_finding 返回的 finding_id 与 finding_node_id，或 record_fact 返回的节点 id。",
+		obj(map[string]any{
+			"criterion_id": idp("要提交结论的验收项 ID（来自 list_criteria / graph_overview.acceptance_criteria）"),
+			"status":       map[string]any{"type": "string", "enum": []string{"confirmed", "negative", "na", "blocked", "needs_human"}, "description": "建议结论；最终由独立验证器决定"},
+			"evidence_refs": map[string]any{"type": "array", "description": "证据引用列表；kind=node/finding/traffic，id 可传字符串或数字，role=proof/baseline/verification/supporting/negative", "items": obj(map[string]any{
+				"kind": map[string]any{"type": "string", "enum": []string{"node", "finding", "traffic"}},
+				"id":   map[string]any{"type": "string"},
+				"role": map[string]any{"type": "string", "enum": []string{"proof", "baseline", "verification", "supporting", "negative"}},
+				"note": str("该证据支持什么结论"),
+			}, "kind", "id")},
+			"finding_ids":       map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "便捷字段：等价于追加 evidence_refs(kind=finding, role=proof)"},
+			"node_ids":          map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "便捷字段：等价于追加 evidence_refs(kind=node, role=proof)"},
+			"tested_surfaces":   map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "negative 结论必填：已实际覆盖的接口/参数/路径/入口列表"},
+			"untested_boundary": str("negative 结论必填：尚未覆盖的边界（没有则写 none known，但需如实说明）"),
+			"reason":            str("结论理由（na/blocked/needs_human/negative 必填；confirmed 建议填写验证过程与证据关系）"),
+		}, "criterion_id", "status"),
+		func(ctx context.Context, in json.RawMessage) (actool.Result, error) {
+			taskID := t.taskID
+			if taskID <= 0 {
+				taskID, _ = t.ts.TaskID()
+			}
+			if taskID <= 0 || t.ts.DB() == nil {
+				return actool.Errorf("submit_criterion_result 需要任务上下文"), nil
+			}
+			var a struct {
+				CriterionID      json.RawMessage   `json:"criterion_id"`
+				Status           string            `json:"status"`
+				EvidenceRefs     []flexEvidenceRef `json:"evidence_refs"`
+				FindingIDs       []json.RawMessage `json:"finding_ids"`
+				NodeIDs          []json.RawMessage `json:"node_ids"`
+				TestedSurfaces   []string          `json:"tested_surfaces"`
+				UntestedBoundary string            `json:"untested_boundary"`
+				Reason           string            `json:"reason"`
+			}
+			if err := json.Unmarshal(in, &a); err != nil {
+				return actool.Errorf(err.Error()), nil
+			}
+			cid := pid(a.CriterionID)
+			if cid <= 0 {
+				return actool.Errorf("criterion_id 必填"), nil
+			}
+			status := strings.ToLower(strings.TrimSpace(a.Status))
+			switch status {
+			case db.CriterionConfirmed, db.CriterionNegative, db.CriterionNA, db.CriterionBlocked, db.CriterionNeedsHuman:
+			default:
+				return actool.Errorf("status 必须是 confirmed/negative/na/blocked/needs_human"), nil
+			}
+			refs := make([]db.EvidenceRef, 0, len(a.EvidenceRefs)+len(a.FindingIDs)+len(a.NodeIDs))
+			for _, r := range a.EvidenceRefs {
+				refs = append(refs, db.EvidenceRef{Kind: r.Kind, ID: rawIDString(r.ID), Role: r.Role, Note: r.Note})
+			}
+			for _, raw := range a.FindingIDs {
+				refs = append(refs, db.EvidenceRef{Kind: "finding", ID: rawIDString(raw), Role: "proof"})
+			}
+			for _, raw := range a.NodeIDs {
+				refs = append(refs, db.EvidenceRef{Kind: "node", ID: rawIDString(raw), Role: "proof"})
+			}
+			tested := normalizeSurfaceList(a.TestedSurfaces)
+			reason := strings.TrimSpace(a.Reason)
+			boundary := strings.TrimSpace(a.UntestedBoundary)
+			switch status {
+			case db.CriterionConfirmed:
+				if len(refs) == 0 {
+					return actool.Errorf("confirmed 结论必须通过 evidence_refs / finding_ids / node_ids 引用本任务内可回放证据（如 report_finding 返回的 finding_id/finding_node_id 或 record_fact 节点 id）"), nil
+				}
+			case db.CriterionNegative:
+				if len(refs) == 0 {
+					return actool.Errorf("negative 结论必须引用支撑否定判断的证据（fact/finding/流量）"), nil
+				}
+				if len(tested) == 0 {
+					return actool.Errorf("negative 结论必须填写 tested_surfaces（已实际覆盖的面，不能只试一次就宣称整类安全）"), nil
+				}
+				if boundary == "" {
+					return actool.Errorf("negative 结论必须填写 untested_boundary（未覆盖边界；无则写 none known 并说明）"), nil
+				}
+				if reason == "" {
+					return actool.Errorf("negative 结论必须填写 reason"), nil
+				}
+			case db.CriterionNA, db.CriterionBlocked, db.CriterionNeedsHuman:
+				if reason == "" {
+					return actool.Errorf(fmt.Sprintf("%s 结论必须填写 reason", status)), nil
+				}
+			}
+			c, revision, err := t.ts.DB().SubmitCriterionProposal(ctx, taskID, cid, db.CriterionProposal{
+				Status:           status,
+				EvidenceRefs:     refs,
+				TestedSurfaces:   tested,
+				UntestedBoundary: boundary,
+				Reason:           reason,
+				By:               t.worker,
+			})
+			if err != nil {
+				return actool.Errorf(err.Error()), nil
+			}
+			return jsonResult(map[string]any{
+				"criterion_id":    c.ID,
+				"revision":        revision,
+				"proposed_status": status,
+				"verification":    "pending",
+				"message":         "验收结论提案已提交，等待服务端独立验证器核对证据；通过后才写入最终状态。不要重复提交同一提案，继续处理其他意图或等待结果。",
+			})
+		})
+}
+
+func normalizeSurfaceList(in []string) []string {
+	seen := map[string]bool{}
+	out := []string{}
+	for _, s := range in {
+		s = strings.TrimSpace(s)
+		if s == "" || seen[strings.ToLower(s)] {
+			continue
+		}
+		seen[strings.ToLower(s)] = true
+		out = append(out, s)
+	}
+	return out
 }
 
 // --- worker write tools ---
@@ -2110,6 +2356,7 @@ func (t *ToolSet) PlannerTools() []actool.CoreTool {
 		// cold-digest §6.1: restore folded cold nodes (digest body → members → detail).
 		t.expandDigest(),
 		t.getWorkerOutput(), t.getWorkerTrace(), t.searchAllWorkerTraces(), t.listGoals(), t.addIntent(), t.proveGoal(), t.goalMet(),
+		t.listCriteria(), t.submitCriterionResult(),
 		t.killWorkTool(), t.steerWorkTool(),
 		// report_finding：规划态势研判时若自身已确证漏洞，可直接登记（与 worker 同工具）。
 		t.addFinding(),

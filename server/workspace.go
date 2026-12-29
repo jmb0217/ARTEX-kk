@@ -13,6 +13,7 @@ import (
 
 	"github.com/Autumn-27/artex/internal/sandbox"
 )
+
 // Workspace file manager — browse / view / edit / download / upload / delete the
 // shared work dir (s.m.dir), where all agents write their artifacts. Every path is
 // confined to the work dir root (traversal via ".." is neutralised). All routes sit

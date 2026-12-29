@@ -186,6 +186,10 @@ func (d *DB) Exploration(id int64) *ExplorationStore { return &ExplorationStore{
 
 func (s *ExplorationStore) ID() int64 { return s.expID }
 
+// DB exposes the underlying store so agent tools and server services can use
+// task-scoped ledger/job queries without duplicating handles.
+func (s *ExplorationStore) DB() *DB { return s.db }
+
 // Root returns the exploration's description and goal.
 func (s *ExplorationStore) Root() (description, goal string, err error) {
 	var d sql.NullString

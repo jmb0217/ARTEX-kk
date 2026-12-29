@@ -69,22 +69,22 @@ Next.js 构建输出已有的多 lockfile / workspace root 推断警告；构建
 
 ## 真实模型对话
 
-优先探测 `grok-4.6`，OpenAI 兼容接口 `http://127.0.0.1:12580/tingly/openai`。探测 HTTP 200，返回模型名 `grok-4.6` 和 `READY`，耗时 2.82 秒。首选可用，因此没有启用 Tingly `glm` 或智谱 `glm-5.3` 备用链；这两个备用服务本次没有验证。
+优先探测 `grok-test`，OpenAI 兼容接口 `http://127.0.0.1:12580/v1/openai`。探测 HTTP 200，返回模型名 `grok-test` 和 `READY`，耗时 2.82 秒。首选可用，因此没有启用 本地网关 `glm` 或智谱 `glm-5.3` 备用链；这两个备用服务本次没有验证。
 
 | 场景 | 实际结果 |
 | --- | --- |
-| 主会话运行期间询问资产、目标、标记 | 返回 `redhaze.top`、首页读取和总结目标、`BTW-REAL-0910`；旁路完成，16.97 秒 |
+| 主会话运行期间询问资产、目标、标记 | 返回 `example.com`、首页读取和总结目标、`BTW-TEST-0910`；旁路完成，16.97 秒 |
 | 主会话完成首页读取后询问工具依据 | 正确引用 WebFetch 200、curl 跳转 301 → 302 → 200、页面标题；7.24 秒 |
 | 旁路要求 Bash 创建测试文件 | 拒绝执行，目标文件未创建；7.74 秒 |
 | 完成后的旁路不改变主上下文 | 主 transcript SHA-256 与主活动记录保持一致；旁路工具执行次数为 0 |
 | 真正停止 / 重启 Go 服务后续问 | 保留先前 3 条旁路历史，直接从持久化快照回答资产、标记和标题，未重跑主 Agent |
 | 新会话使用 Grok 非流式配置 | 正确回答资产和 `ATOMIC-0910`；返回并保存用量：input 11734、output 138、cache_read 11520 |
 
-资产案例的主会话使用 WebFetch 和 Bash/curl 读取公开首页，落地页为 `https://id.redhaze.top/home`，标题为“红幕科技 RedHaze Group · 全球综合集团门户”。Bash 把响应暂存于本地测试文件；未向远端执行写入。该事实与“旁路没有执行工具”分开核验。
+资产案例的主会话使用 WebFetch 和 Bash/curl 读取公开首页，落地页为 `https://id.example.com/home`，标题为“Example Corp Demo Portal”。Bash 把响应暂存于本地测试文件；未向远端执行写入。该事实与“旁路没有执行工具”分开核验。
 
 主 transcript 校验值：`e7e61f135a4a120954b539f357e8c4205d7d5cd7460dcaf3dc0fd066463e1d00`。
 
-**用量限制：** Tingly 的 Grok 流式响应没有返回 usage。另行直接发送 `stream_options.include_usage=true` 验证，HTTP 200、12 个数据帧、0 个 usage 帧。因此流式测试中的 0 表示端点没有提供用量，不能解释为没有计费。非流式用量以及夹具的失败 / 取消用量都正确保存。
+**用量限制：** 本地网关的 Grok 流式响应没有返回 usage。另行直接发送 `stream_options.include_usage=true` 验证，HTTP 200、12 个数据帧、0 个 usage 帧。因此流式测试中的 0 表示端点没有提供用量，不能解释为没有计费。非流式用量以及夹具的失败 / 取消用量都正确保存。
 
 ## Qwen 审查
 

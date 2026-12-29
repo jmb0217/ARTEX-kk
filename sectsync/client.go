@@ -34,12 +34,9 @@ type Config struct {
 	UserID  string `json:"user_id"`           // 工号
 	Mode    string `json:"mode"`              // "page" (JWT) or "api" (HMAC)
 	APIKey  string `json:"api_key,omitempty"` // reserved for the backend-API gate
-	// API mode (HMAC aggregated vulOrderCreate). AppSecret is never returned in plaintext.
-	APIBaseURL   string `json:"api_base_url,omitempty"`
-	APIAppID     string `json:"api_app_id,omitempty"`
-	APIAppSecret string `json:"api_app_secret,omitempty"`
-	CreatorID    string `json:"creator_id,omitempty"`
-	CreatorName  string `json:"creator_name,omitempty"`
+	// API mode keeps only page-entered creator fields; URL/appId/appSecret come from backend env.
+	CreatorID   string `json:"creator_id,omitempty"`
+	CreatorName string `json:"creator_name,omitempty"`
 }
 
 // Client talks to the SECTS page API. Create one per request burst.

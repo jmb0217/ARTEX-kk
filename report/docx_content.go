@@ -3,9 +3,9 @@ package report
 // Fixed report prose copied from the penetration-test report template. Dynamic
 // values (project name, dates, scope, findings, counts) are assembled in docx.go.
 
-const docxDefaultOrganization = "海尔集团IT平台 基础与安全中心"
+const docxDefaultOrganization = "安全评估中心"
 
-const docxSummaryP1 = `本次AI渗透测试是由海尔集团IT领域人力数字化小微授权，由海尔集团IT平台基础与安全中心对授权资产进行的AI渗透测试安全评估。根据本次安全评估结果所提交的AI渗透测试报告，仅用于对测试范围内资产的应用安全现状做出评估和提供安全修复建议。本报告不构成安全隐私合规整体评估建议，请系统负责人遵循《海尔集团信息安全管理策略》等安全规范，参照安全底线、安全基线、数据安全与隐私合规要求等进行整体评估。`
+const docxSummaryP1 = `本次AI渗透测试由委托方授权，由测试实施方对授权资产进行AI渗透测试安全评估。根据本次安全评估结果所提交的AI渗透测试报告，仅用于对测试范围内资产的应用安全现状做出评估和提供安全修复建议。本报告不构成安全隐私合规整体评估建议，请系统负责人遵循信息安全管理制度等安全规范，参照安全底线、安全基线、数据安全与隐私合规要求等进行整体评估。`
 
 const docxSummaryP2Lead = `本渗透测试报告给出的相关测试结果仅对被评估系统本次测试时的应用安全状态有效，`
 
@@ -29,7 +29,7 @@ var docxTestBasisBullets = []string{
 }
 
 var docxSecurityManagementBullets = []string{
-	"遵循《海尔集团信息安全管理策略》等安全规范，参照规范中要求的安全底线、安全基线、数据安全与隐私合规要求等进行自评估；",
+	"遵循信息安全管理制度等安全规范，参照规范中要求的安全底线、安全基线、数据安全与隐私合规要求等进行自评估；",
 	"落实口令管理制度，建议使用独立的、随机生成的满足强度要求的口令，严禁使用弱口令、统一口令，及时销毁临时、测试账户；",
 	"加强人员安全意识教育，预防攻击事件发生。例如周期性的修改信息系统口令等；",
 	"信息系统上线前增加安全验收环节，保证系统安全上线；",

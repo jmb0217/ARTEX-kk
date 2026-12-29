@@ -50,7 +50,7 @@ type Task struct {
 	NoResultCheckedAt   *time.Time `json:"no_result_checked_at,omitempty"`
 	StopReason          string     `json:"stop_reason"`
 	// SECTS 工单负责人工号（getPrincipalInfoById 的 userId）；空=未设置。
-	SectsyncUserID      string     `json:"sectsync_user_id"`
+	SectsyncUserID string `json:"sectsync_user_id"`
 	// 任务级绝对墙钟超时。
 	TimeoutSeconds      int        `json:"timeout_seconds"`        // 0=不限时
 	FirstRunAt          *time.Time `json:"first_run_at,omitempty"` // 首次真正开始运行的时刻(非 created_at);nil=尚未运行

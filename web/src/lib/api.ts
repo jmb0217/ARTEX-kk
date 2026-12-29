@@ -105,6 +105,7 @@ import type {
   TaskArchivePage,
   TaskAssetMutation,
   TaskAssetScopeMutation,
+  TaskAssuranceResponse,
   TaskCategory,
   TaskConstraint,
   TaskFileListing,
@@ -853,6 +854,21 @@ export const api = {
     }>(`/tasks/${id}/coverage`),
   // 资产覆盖图：范围内全部资产 + 连接用的根域名/公司节点，含 tested/in_scope。
   taskCoverageGraph: (id: string) => get<CoverageGraphData>(`/tasks/${id}/coverage-graph`),
+  taskAssurance: (id: string) => get<TaskAssuranceResponse>(`/tasks/${id}/assurance`),
+  resolveAssuranceCriterion: (
+    taskId: string,
+    criterionId: string,
+    body: {
+      status: string;
+      reason: string;
+      evidence_refs?: { kind: string; id: string; role?: string; note?: string }[];
+    },
+  ) =>
+    post<{ criterion: TaskAssuranceResponse["criteria"][number] }>(
+      `/tasks/${taskId}/assurance/criteria/${criterionId}/resolve`,
+      body,
+    ),
+  recheckTaskAssurance: (id: string) => post<{ ready: boolean; summary: string }>(`/tasks/${id}/assurance/recheck`),
   startTopologyMapping: (id: string) =>
     post<{ status: string; agent_key: string; conversation_id: number }>(`/tasks/${id}/topology-mapping`, {}),
   topologyMappingStatus: (id: string) =>
@@ -1933,23 +1949,17 @@ export const api = {
       token_set: boolean;
       token_mask: string;
       has_api_key: boolean;
-      api_base_url: string;
-      api_app_id: string;
-      api_app_secret_set: boolean;
-      api_app_secret_mask: string;
+      api_env_ready: boolean;
       creator_name: string;
       creator_id: string;
     }>("/sectsync/config"),
-  // token / api_key / api_app_secret 缺省或留空 = 保持后端已存的值不变。工号是任务级的，不在此配置里。
+  // token / api_key 缺省或留空 = 保持后端已存的值不变。API 地址/appId/appSecret 由后端环境变量提供。
   sectsyncSaveConfig: (body: {
     enabled: boolean;
     base_url: string;
     mode: string;
     token?: string;
     api_key?: string;
-    api_base_url?: string;
-    api_app_id?: string;
-    api_app_secret?: string;
     creator_id?: string;
     creator_name?: string;
   }) =>
@@ -1957,10 +1967,7 @@ export const api = {
       enabled: boolean;
       base_url: string;
       mode: string;
-      api_base_url?: string;
-      api_app_id?: string;
-      api_app_secret_set?: boolean;
-      api_app_secret_mask?: string;
+      api_env_ready?: boolean;
       creator_id?: string;
       creator_name?: string;
     }>("/sectsync/config", body),
@@ -1972,9 +1979,6 @@ export const api = {
       token?: string;
       base_url?: string;
       mode?: string;
-      api_base_url?: string;
-      api_app_id?: string;
-      api_app_secret?: string;
       creator_id?: string;
     },
   ) => {
@@ -1983,11 +1987,16 @@ export const api = {
     if (overrides?.token?.trim()) body.token = overrides.token.trim();
     if (overrides?.base_url?.trim()) body.base_url = overrides.base_url.trim();
     if (overrides?.mode?.trim()) body.mode = overrides.mode.trim();
-    if (overrides?.api_base_url?.trim()) body.api_base_url = overrides.api_base_url.trim();
-    if (overrides?.api_app_id?.trim()) body.api_app_id = overrides.api_app_id.trim();
-    if (overrides?.api_app_secret?.trim()) body.api_app_secret = overrides.api_app_secret.trim();
     if (overrides?.creator_id?.trim()) body.creator_id = overrides.creator_id.trim();
-    return post<{ ok: boolean; user_name: string; user_id?: string; api_mode?: boolean }>("/sectsync/test", body);
+    return post<{
+      ok: boolean;
+      user_name: string;
+      user_id?: string;
+      api_mode?: boolean;
+      creator_id?: string;
+      creator_name?: string;
+      principal_id?: string;
+    }>("/sectsync/test", body);
   },
   // task_id / finding_ids 必须是 number：后端结构体是 int64/[]int64，
   // 传字符串会让 json 解码直接失败（400 请求格式错误），推送根本进不了业务逻辑。

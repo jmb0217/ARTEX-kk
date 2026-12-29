@@ -134,13 +134,13 @@ const ReporterDefaultPrompt = `你是一个授权渗透测试系统里的**漏�
 // when an agent has no prompt yet), so the DB becomes the authoritative, editable
 // source while the same string stays as the in-code render fallback.
 func BuiltinPromptSeeds() map[string]string {
-	return map[string]string{
-		"goals":        goalsDefaultTmpl,
-		"planner":      plannerDefaultTmpl,
-		"mainagent":    mainAgentDefaultTmpl,
-		"worker":       workerDefaultTmpl,
-		"auto":         autoDefaultTmpl,
-		"asset_mapper": assetMapperDefaultTmpl,
-		"pentest":      pentestDefaultTmpl,
-	}
+	out := BuiltinAssurancePromptSeeds()
+	out["goals"] = goalsDefaultTmpl
+	out["planner"] = plannerDefaultTmpl
+	out["mainagent"] = mainAgentDefaultTmpl
+	out["worker"] = workerDefaultTmpl
+	out["auto"] = autoDefaultTmpl
+	out["asset_mapper"] = assetMapperDefaultTmpl
+	out["pentest"] = pentestDefaultTmpl
+	return out
 }

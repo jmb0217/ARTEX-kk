@@ -183,7 +183,7 @@ func TestSectsyncRetestLinkLifecycle(t *testing.T) {
 	link.Status = "written"
 	link.ValidateResult = 2
 	link.ValidateRemark = "<p>仍可复现</p>"
-	link.AuditorID = "23001056"
+	link.AuditorID = "10001001"
 	now := time.Now()
 	link.WrittenAt = &now
 	link.Error = ""
@@ -197,7 +197,7 @@ func TestSectsyncRetestLinkLifecycle(t *testing.T) {
 	if gotR, err := d.GetFindingRetest(ctx, retest.ID); err != nil || gotR == nil || gotR.Status != "completed" || gotR.Verdict != "reproduced" {
 		t.Fatalf("GetFindingRetest: %+v err=%v", gotR, err)
 	}
-	if got == nil || got.Status != "written" || got.ValidateResult != 2 || got.AuditorID != "23001056" ||
+	if got == nil || got.Status != "written" || got.ValidateResult != 2 || got.AuditorID != "10001001" ||
 		got.RetestStatus != "completed" || got.Verdict != "reproduced" || got.Summary != "仍可复现" ||
 		got.WrittenAt == nil {
 		t.Fatalf("updated link mismatch: %+v", got)

@@ -221,10 +221,27 @@ func (s *Server) editFindingTraffic(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	// Capture the snapshot affected by a remove/role change before mutating.
+	var affectedSnapshots []string
+	evidenceChanging := r.Method == http.MethodDelete || body.Role != nil
+	if evidenceChanging {
+		if cur, gerr := s.m.pg.GetFindingTraffic(r.Context(), id); gerr == nil && cur != nil {
+			for _, b := range cur.Bindings {
+				if b.ID == bindingID {
+					affectedSnapshots = append(affectedSnapshots, b.SnapshotID)
+				}
+			}
+		}
+	}
 	err := s.m.pg.EditFindingTraffic(r.Context(), id, bindingID, *body.Version, body.Role, body.Note, r.Method == http.MethodDelete, order)
 	if err != nil {
 		evidenceError(w, err)
 		return
+	}
+	if evidenceChanging {
+		if taskID, nodeID, ok := s.findingTaskAndNode(r.Context(), id); ok {
+			s.invalidateEvidenceForFindingWithTask(context.WithoutCancel(r.Context()), taskID, id, nodeID, affectedSnapshots)
+		}
 	}
 	s.getFindingTraffic(w, r)
 }

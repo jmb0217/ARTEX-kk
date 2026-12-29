@@ -38,10 +38,11 @@ const goalsDefaultTmpl = `你是渗透测试目标分解器。你的职责是从
 - 结果验证步骤
 
 **拆分原则**：
-- 用户描述的最终目标只有一个 → 输出一个
-- 存在多个**相互独立**的最终交付物 → 分别列出
-- 能对应明确漏洞类的标注 vulnclass；信息收集/业务逻辑类目标留空
-- 严禁臆造用户未提及的目标
+- **复合目标必须拆成多个相互独立、可分别验收的结果**：按“显式交付物 / 不同最终影响 / 不同授权对象或攻击面结果”拆分，不要把一句复合目标原样当作单一目标。例：「发现并验证全面 Web 安全漏洞（本 host 实测可复现）+ 取得服务器权限」应拆成多个结果目标（Web 攻击面覆盖与漏洞验证结果、服务器权限获取结果等）。
+- 只有真正原子、再拆就会臆造范围的最终结果才输出一个；拆出的每条都必须能独立对照证据验收，不能是流程步骤。
+- **不要要求用户逐条列举漏洞类型**，也不要在目标里堆砌漏洞类别清单。具体应测攻击面与验收项由后续攻击面建模器和验收账本结合资产、目标与方法学基线自动推导；目标只描述要达成的可核验结果。
+- 能对应明确漏洞类的标注 vulnclass；不明确的具体覆盖目标可留空
+- 严禁臆造用户未提及的最终交付物或测试范围
 
 调用 set_goals 提交结果。`
 
@@ -80,9 +81,12 @@ HARD RULES (code-owned, they override anything above).
    evidence will exist when it is met (a documented inventory, a request and its
    response, a reproduced step, a written report). If you cannot state the
    condition, the goal is not ready.
-10. If the objective is too broad to decompose, do NOT invent steps: return ONE
-   goal that restates the operator objective as an outcome. A single correct goal
-   is always better than several invented ones.
+10. Decompose every composite objective into its distinct verifiable outcomes
+   (separate deliverables / final impacts / distinct authorized targets or
+   attack-surface outcomes). Return ONE goal only when the objective is truly
+   atomic and splitting would require inventing scope. Never split process steps
+   or fabricated deliverables; do not enumerate vulnerability classes on the
+   operator's behalf.
 11. Never echo the operator objective, or the task description, verbatim as a
    goal. Rewrite it as a verifiable result. The set_goals tool enforces this and
    will reject an exact copy.

@@ -282,13 +282,13 @@ func TestNormName(t *testing.T) {
 }
 
 func TestTokenSubject(t *testing.T) {
-	payload := base64.RawURLEncoding.EncodeToString([]byte(`{"sub":"23001056","exp":1798162391}`))
+	payload := base64.RawURLEncoding.EncodeToString([]byte(`{"sub":"10001001","exp":1798162391}`))
 	jwt := "eyJhbGciOiJIUzUxMiJ9." + payload + ".sig"
-	if got := TokenSubject(jwt); got != "23001056" {
-		t.Fatalf("TokenSubject(jwt) = %q, want 23001056", got)
+	if got := TokenSubject(jwt); got != "10001001" {
+		t.Fatalf("TokenSubject(jwt) = %q, want 10001001", got)
 	}
-	if got := TokenSubject("Bearer " + jwt); got != "23001056" {
-		t.Fatalf("TokenSubject(Bearer jwt) = %q, want 23001056", got)
+	if got := TokenSubject("Bearer " + jwt); got != "10001001" {
+		t.Fatalf("TokenSubject(Bearer jwt) = %q, want 10001001", got)
 	}
 	numPayload := base64.RawURLEncoding.EncodeToString([]byte(`{"sub":23001057}`))
 	if got := TokenSubject("a." + numPayload + ".b"); got != "23001057" {
@@ -352,14 +352,14 @@ func TestAuditProcessOrderPayload(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	err := newTestClient(srv.URL).AuditProcessOrder(context.Background(), "43184", "723923", "23001056", false, "<p>仍可复现</p>")
+	err := newTestClient(srv.URL).AuditProcessOrder(context.Background(), "43184", "723923", "10001001", false, "<p>仍可复现</p>")
 	if err != nil {
 		t.Fatalf("AuditProcessOrder: %v", err)
 	}
 	if gotPath != "/api/vul/process/auditProcessOrder" {
 		t.Errorf("path = %q", gotPath)
 	}
-	if gotBody["processId"] != float64(43184) || gotBody["auditorId"] != "23001056" ||
+	if gotBody["processId"] != float64(43184) || gotBody["auditorId"] != "10001001" ||
 		gotBody["validateResult"] != false || gotBody["validateRemark"] != "<p>仍可复现</p>" {
 		t.Errorf("payload = %v", gotBody)
 	}
@@ -380,7 +380,7 @@ func TestAuditProcessOrdersBatchPayload(t *testing.T) {
 	defer srv.Close()
 	// 重复 id 去重，保持请求顺序；validateResult/remark 对整批子单生效。
 	err := newTestClient(srv.URL).AuditProcessOrders(context.Background(), "43184",
-		[]string{"723923", "723924", "723923", " 723925 "}, "23001056", true, "<p>已修复</p>")
+		[]string{"723923", "723924", "723923", " 723925 "}, "10001001", true, "<p>已修复</p>")
 	if err != nil {
 		t.Fatalf("AuditProcessOrders: %v", err)
 	}
@@ -391,10 +391,10 @@ func TestAuditProcessOrdersBatchPayload(t *testing.T) {
 	if gotBody["validateResult"] != true || gotBody["validateRemark"] != "<p>已修复</p>" {
 		t.Fatalf("payload = %v", gotBody)
 	}
-	if err := newTestClient(srv.URL).AuditProcessOrders(context.Background(), "43184", nil, "23001056", true, "x"); err == nil {
+	if err := newTestClient(srv.URL).AuditProcessOrders(context.Background(), "43184", nil, "10001001", true, "x"); err == nil {
 		t.Fatal("empty suborder list accepted")
 	}
-	if err := newTestClient(srv.URL).AuditProcessOrders(context.Background(), "43184", []string{"1", "abc"}, "23001056", true, "x"); err == nil {
+	if err := newTestClient(srv.URL).AuditProcessOrders(context.Background(), "43184", []string{"1", "abc"}, "10001001", true, "x"); err == nil {
 		t.Fatal("non-numeric suborder id accepted")
 	}
 }

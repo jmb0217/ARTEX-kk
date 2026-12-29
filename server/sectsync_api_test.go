@@ -69,17 +69,18 @@ func TestSectsyncAPIPriorityMapping(t *testing.T) {
 	}
 }
 
-func TestSectsyncAPIConfigMasksSecret(t *testing.T) {
-	_, h, tok := newSectsyncHarness(t)
+func TestSectsyncAPIConfigUsesEnv(t *testing.T) {
 	secret := "api-secret-1234567890-tail"
+	t.Setenv(sectsyncEnvAPIBaseURL, "http://192.0.2.1:30118")
+	t.Setenv(sectsyncEnvAPIAppID, "S-TEST")
+	t.Setenv(sectsyncEnvAPIAppSecret, secret)
+
+	_, h, tok := newSectsyncHarness(t)
 	code, out := sectsyncDo(t, h, tok, "PUT", "/api/sectsync/config", map[string]any{
-		"enabled":        true,
-		"mode":           "api",
-		"api_base_url":   "http://10.0.0.1:30118",
-		"api_app_id":     "S-TEST",
-		"api_app_secret": secret,
-		"creator_id":     "23001056",
-		"creator_name":   "下发者",
+		"enabled":      true,
+		"mode":         "api",
+		"creator_id":   "10001001",
+		"creator_name": "下发者",
 	})
 	if code != 200 {
 		t.Fatalf("PUT config: %d %v", code, out)
@@ -88,41 +89,45 @@ func TestSectsyncAPIConfigMasksSecret(t *testing.T) {
 	if code != 200 {
 		t.Fatalf("GET config: %d", code)
 	}
-	if out["api_app_secret_set"] != true {
-		t.Fatalf("api_app_secret_set = %v", out["api_app_secret_set"])
+	if out["api_env_ready"] != true {
+		t.Fatalf("api_env_ready = %v", out["api_env_ready"])
 	}
-	if out["creator_id"] != "23001056" || out["creator_name"] != "下发者" {
+	if out["creator_id"] != "10001001" || out["creator_name"] != "下发者" {
 		t.Fatalf("creator fields wrong: %v", out)
 	}
 	raw := rawSectsyncBody(t, h, tok, "GET", "/api/sectsync/config")
-	if strings.Contains(raw, secret) {
-		t.Fatalf("GET /api/sectsync/config leaked the plaintext app secret")
+	for _, forbidden := range []string{secret, "S-TEST", "10.0.0.1"} {
+		if strings.Contains(raw, forbidden) {
+			t.Fatalf("GET /api/sectsync/config leaked backend API config %q", forbidden)
+		}
 	}
-	if _, ok := out["api_app_secret"]; ok {
-		t.Fatalf("response contains raw api_app_secret field")
-	}
-	mask, _ := out["api_app_secret_mask"].(string)
-	if mask == "" || strings.Contains(mask, secret) {
-		t.Fatalf("api_app_secret_mask looks wrong: %q", mask)
+	for _, key := range []string{"api_base_url", "api_app_id", "api_app_secret", "api_app_secret_set", "api_app_secret_mask"} {
+		if _, ok := out[key]; ok {
+			t.Fatalf("response contains backend-only field %q", key)
+		}
 	}
 
-	// Empty secret on a later save must keep the old secret.
+	// Creator fields are still persisted without touching backend env config.
 	code, _ = sectsyncDo(t, h, tok, "PUT", "/api/sectsync/config", map[string]any{
-		"mode":           "api",
-		"api_app_secret": "",
-		"creator_name":   "新名字",
+		"mode":         "api",
+		"creator_name": "新名字",
 	})
 	if code != 200 {
 		t.Fatalf("PUT config #2: %d", code)
 	}
 	code, out = sectsyncDo(t, h, tok, "GET", "/api/sectsync/config", nil)
-	if code != 200 || out["api_app_secret_set"] != true || out["creator_name"] != "新名字" {
-		t.Fatalf("second save did not preserve secret: %v", out)
+	if code != 200 || out["creator_name"] != "新名字" {
+		t.Fatalf("second save did not update creator fields: %v", out)
 	}
 
-	// API mode config check uses the page-entered creatorId and does not require a JWT token.
+	// API mode check uses env metadata + page-entered creatorId, without a page JWT.
 	code, out = sectsyncDo(t, h, tok, "POST", "/api/sectsync/test", map[string]any{})
-	if code != 200 || out["ok"] != true || out["user_id"] != "23001056" {
+	if code != 200 || out["ok"] != true || out["api_mode"] != true || out["user_id"] != "10001001" {
 		t.Fatalf("API mode config check: %d %v", code, out)
+	}
+	t.Setenv(sectsyncEnvAPIAppSecret, "")
+	code, out = sectsyncDo(t, h, tok, "POST", "/api/sectsync/test", map[string]any{})
+	if code != 400 || !strings.Contains(strings.ToLower(strings.TrimSpace(out["error"].(string))), "sectsync_api_app_secret") {
+		t.Fatalf("missing env should fail API config check: %d %v", code, out)
 	}
 }

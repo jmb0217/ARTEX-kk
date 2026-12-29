@@ -19,7 +19,7 @@ func TestSectsyncOrderName(t *testing.T) {
 	cases := map[string]string{
 		"example.com":     "example.com系统存在安全漏洞",
 		"a.com, b.com":    "a.com系统存在安全漏洞",
-		"120.24.39.16":    "120.24.39.16系统存在安全漏洞",
+		"203.0.113.16":    "203.0.113.16系统存在安全漏洞",
 		"  example.com  ": "example.com系统存在安全漏洞",
 		"":                "系统存在安全漏洞",
 		"  ,  ":           "系统存在安全漏洞",
@@ -166,12 +166,12 @@ func TestSectsyncExcludedStatuses(t *testing.T) {
 
 func TestSectsyncCleanDomain(t *testing.T) {
 	cases := map[string]string{
-		"qysoss.haier.net":                   "qysoss.haier.net",
-		"qysoss.haier.net（契约锁）":              "qysoss.haier.net",
-		"qysoss.haier.net（契约锁":               "qysoss.haier.net",
-		" qysoss.haier.net 契约锁 ":             "qysoss.haier.net",
-		"qysoss.haier.net-契约锁":               "qysoss.haier.net",
-		"QYSOSS.HAIER.NET.":                  "qysoss.haier.net",
+		"app.example.com":                   "app.example.com",
+		"app.example.com（示例系统）":              "app.example.com",
+		"app.example.com（示例系统":               "app.example.com",
+		" app.example.com 示例系统 ":             "app.example.com",
+		"app.example.com-示例系统":               "app.example.com",
+		"APP.EXAMPLE.COM.":                  "app.example.com",
 		"https://A.Example.com:8443/a/b?q=1": "a.example.com",
 		"http://host.example.com/x":          "host.example.com",
 		"host.example.com:8080":              "host.example.com",
@@ -187,16 +187,16 @@ func TestSectsyncCleanDomain(t *testing.T) {
 			t.Errorf("sectsyncCleanDomain(%q) = %q, want %q", in, got, want)
 		}
 	}
-	if got := sectsyncCleanDomainList("qysoss.haier.net, qysoss.haier.net（契约锁）"); got != "qysoss.haier.net" {
+	if got := sectsyncCleanDomainList("app.example.com, app.example.com（示例系统）"); got != "app.example.com" {
 		t.Errorf("clean list/dedupe = %q", got)
 	}
 	if got := sectsyncCleanDomainList("a.example.com, b.example.com"); got != "a.example.com, b.example.com" {
 		t.Errorf("distinct domains = %q", got)
 	}
-	if got := sectsyncAssetDomain(&db.Asset{Domain: "qysoss.haier.net（契约锁）"}); got != "qysoss.haier.net" {
+	if got := sectsyncAssetDomain(&db.Asset{Domain: "app.example.com（示例系统）"}); got != "app.example.com" {
 		t.Errorf("asset domain = %q", got)
 	}
-	if got := sectsyncOrderName("qysoss.haier.net（契约锁）, qysoss.haier.net"); got != "qysoss.haier.net系统存在安全漏洞" {
+	if got := sectsyncOrderName("app.example.com（示例系统）, app.example.com"); got != "app.example.com系统存在安全漏洞" {
 		t.Errorf("order name = %q", got)
 	}
 }

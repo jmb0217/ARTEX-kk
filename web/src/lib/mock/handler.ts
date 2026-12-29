@@ -2847,10 +2847,7 @@ function route(m: string, path: string, seg: string[], q: URLSearchParams, b: Re
       token_set: false,
       token_mask: "",
       has_api_key: false,
-      api_base_url: "",
-      api_app_id: "",
-      api_app_secret_set: false,
-      api_app_secret_mask: "",
+      api_env_ready: false,
       creator_name: "",
       creator_id: "",
     };

@@ -281,11 +281,28 @@ func (e *Engine) settleTask(ctx context.Context, t *Task, reason string) {
 	}
 	defer e.decInflight(t.ID)
 
-	// ⑥ 定终态(带守卫):met → done(completed);否则 timeout。若常规路径已先落 done,
+	// ⑥ 定终态(带守卫):关闭门禁通过 → done(completed);否则 timeout。即使 planner
+	// 终局轮自评达成，也必须由服务端验收账本与证据门禁确认；门禁失败时把缺口清单
+	// 记录下来并生成 timeout/partial，而不是让任务假性完成。若常规路径已先落 done,
 	// 守卫(SetTaskStatusGuarded)会拒绝覆盖,保留 completed 语义。
 	status := "timeout"
-	if met {
-		status = "done"
+	if e.closureGate != nil || met {
+		ready, summary, gerr := e.closureReady(ctx, t)
+		if gerr != nil {
+			log.Printf("[deadline] task %s 关闭门禁出错: %v", t.ID, gerr)
+		}
+		if ready {
+			met = true
+			status = "done"
+			markOpenGoalsMet(t.Store)
+			e.emitActivity(t, db.Activity{Worker: "system", Kind: "text", Summary: summary})
+		} else {
+			met = false
+			status = "timeout"
+			if summary != "" {
+				e.emitActivity(t, db.Activity{Worker: "system", Kind: "text", Summary: summary})
+			}
+		}
 	}
 	won, err := e.m.SetTaskStatusGuardedReason(t.ID, status, reason)
 	switch {

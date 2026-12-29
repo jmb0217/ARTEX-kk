@@ -158,9 +158,39 @@ type Engine struct {
 	// Ready()/the llm_configured indicator. Wired once at startup; nil → not ready.
 	readiness    func() bool
 	proxyFailure func(taskID string, err error)
+	// closureGate is the server-side completion authority. Planner/worker
+	// self-reports can request closure but can never commit task "done" without it.
+	closureGate func(ctx context.Context, t *Task) (ready bool, summary string, err error)
+	// intentOutcome is an optional assurance hook invoked after a worker run ends
+	// with a concrete outcome (clean/errored/capped/stuck); used to requeue a
+	// criterion intent that ended without submitting a verified proposal.
+	intentOutcome func(ctx context.Context, t *Task, intent *db.Node, outcome string)
 }
 
 func (e *Engine) SetProxyFailureHandler(fn func(string, error)) { e.proxyFailure = fn }
+
+// SetClosureGate installs the server-side acceptance/coverage completion gate.
+// When set, every task-done path (planner met, goalless drain, timeout wrap-up)
+// must pass it; a gate failure leaves the task running and records the gap text.
+func (e *Engine) SetClosureGate(fn func(ctx context.Context, t *Task) (bool, string, error)) {
+	e.closureGate = fn
+}
+
+func (e *Engine) SetIntentOutcomeHook(fn func(ctx context.Context, t *Task, intent *db.Node, outcome string)) {
+	e.intentOutcome = fn
+}
+
+// closureReady evaluates the installed gate. A nil gate preserves legacy behavior
+// for unit tests that construct an Engine without a Server.
+func (e *Engine) closureReady(ctx context.Context, t *Task) (bool, string, error) {
+	if e.closureGate == nil {
+		return true, "未安装关闭门禁", nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return e.closureGate(ctx, t)
+}
 
 type slotAvailability struct {
 	available bool
@@ -441,6 +471,7 @@ func (e *Engine) StopTask(taskID string) {
 	e.deleting.Delete(taskID)
 	e.deleteMu.Unlock()
 }
+
 // cancelExec cancels a task's current per-task exec context (any in-flight
 // planner.Plan / worker.Execute), if present. Shared by Pause and the settle
 // sequence's hard-drain backstop.
@@ -472,6 +503,7 @@ func (e *Engine) Resume(t *Task) {
 	e.paused.Delete(t.ID)
 	t.Notify()
 }
+
 // execContextFor returns a live per-task context derived from parent, recreating
 // it if a prior pause cancelled it.
 func (e *Engine) execContextFor(parent context.Context, taskID string) context.Context {
@@ -1072,13 +1104,22 @@ func (e *Engine) plannerLoop(ctx context.Context, t *Task) {
 		if open, err := t.Store.HasOpenGoal(); err == nil && !open {
 			t.drainTriggers() // 丢弃累积的 done/finding 触发，避免 goalless 长会话里无界增长
 			if active, err := t.Store.HasActiveIntent(); err == nil && !active {
-				// frontier 抽干且无在跑意图 → 收尾。用 Guarded 版做 CAS，避免踩到并发的
-				// pause/delete/超时收尾的状态转换。
-				if won, err := e.m.SetTaskStatusGuarded(t.ID, "done"); err != nil {
-					log.Printf("[goalless] task %s 收尾落 done 失败: %v", t.ID, err)
-				} else if won {
-					e.emitActivity(t, db.Activity{Worker: "system", Kind: "text",
-						Summary: "目标已全部达成，直投意图已执行完毕，任务结束"})
+				// frontier 抽干且无在跑意图 → 先过服务端关闭门禁，再决定是否收尾。
+				// 旧数据里 goal 被提前标 met 时，门禁仍会根据验收账本拒绝关闭。
+				ready, summary, gerr := e.closureReady(e.clockCtx(ctx, t, false), t)
+				if gerr != nil {
+					log.Printf("[goalless] task %s 关闭门禁出错: %v", t.ID, gerr)
+				}
+				if ready {
+					markOpenGoalsMet(t.Store)
+					if won, err := e.m.SetTaskStatusGuarded(t.ID, "done"); err != nil {
+						log.Printf("[goalless] task %s 收尾落 done 失败: %v", t.ID, err)
+					} else if won {
+						e.emitActivity(t, db.Activity{Worker: "system", Kind: "text",
+							Summary: summary})
+					}
+				} else if summary != "" {
+					log.Printf("[goalless] task %s 关闭门禁未通过: %s", t.ID, summary)
 				}
 			}
 			return // goalless 分支永不进入 planner.Plan
@@ -1121,18 +1162,33 @@ func (e *Engine) plannerLoop(ctx context.Context, t *Task) {
 			if e.proxyFailure != nil && isProxyFailure(err) {
 				e.proxyFailure(t.ID, err)
 			}
-		case met:
-			log.Printf("[planner] task %s 判定目标达成: %s", t.ID, reason)
-			// 所有目标达成 → 持久化任务状态为 done（前端 DTO 会优先展示该终态）。
-			if err := e.m.SetTaskStatus(t.ID, "done"); err != nil {
-				log.Printf("[planner] task %s 标记完成落库失败: %v", t.ID, err)
-			}
-			// 任务已判完成 → 立刻取消在跑的 worker：它们手头的意图跑出来也没意义了。
-			// 下一轮 worker 循环撞终态门就不再领新意图;被取消的这批走下方"任务已完成"分支
-			// 归为 stopped(而非 blocked)。
-			e.cancelExec(t.ID, agent.AbortGoalMet)
 		default:
-			log.Printf("[planner] task %s 规划完成", t.ID)
+			// Completion is decided by the server-side ledger gate, never by a
+			// planner self-report. Evaluate it when the planner claims met, or when
+			// the planner finished a round with no active intents (the frontier may
+			// already be exhausted after all criteria were verified asynchronously).
+			active, _ := t.Store.HasActiveIntent()
+			if met || !active {
+				ready, summary, gerr := e.closureReady(ectx, t)
+				if gerr != nil {
+					log.Printf("[closure] task %s gate error: %v", t.ID, gerr)
+				}
+				if ready {
+					log.Printf("[planner] task %s 关闭门禁通过: %s", t.ID, summary)
+					markOpenGoalsMet(t.Store)
+					if err := e.m.SetTaskStatus(t.ID, "done"); err != nil {
+						log.Printf("[planner] task %s 标记完成落库失败: %v", t.ID, err)
+					} else {
+						e.emitActivity(t, db.Activity{Worker: "system", Kind: "text", Summary: summary})
+					}
+					e.cancelExec(t.ID, agent.AbortGoalMet)
+				} else if met {
+					log.Printf("[planner] task %s 目标自评达成(%s)但关闭门禁未通过: %s", t.ID, clipRunes(reason, 180), summary)
+					if summary != "" {
+						e.emitActivity(t, db.Activity{Worker: "system", Kind: "text", Summary: summary})
+					}
+				}
+			}
 		}
 		e.touch(t.ID)
 	}
@@ -1436,7 +1492,21 @@ func (e *Engine) runIntent(ctx context.Context, t *Task, name string, worker *ag
 			_ = t.Store.SetIntentExhaustedReason(intent.ID, exhaustReason)
 		}
 	}
-	log.Printf("[worker %s] task %s 意图 #%d 结束: %s (写回 %s)", name, t.ID, intent.ID, state, wrote)
+	outcome := "clean"
+	switch state {
+	case "blocked":
+		outcome = "errored"
+	case "exhausted":
+		if exhaustReason == "timeout" {
+			outcome = "stuck"
+		} else {
+			outcome = "capped"
+		}
+	}
+	log.Printf("[worker %s] task %s 意图 #%d 结束: %s/%s (写回 %s)", name, t.ID, intent.ID, state, outcome, wrote)
+	if e.intentOutcome != nil {
+		e.intentOutcome(ectx, t, intent, outcome)
+	}
 	e.touch(t.ID)
 	t.NotifyDone(intent.ID) // results changed the graph -> wake the planner (with the just-finished intent id)
 	return true

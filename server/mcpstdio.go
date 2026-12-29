@@ -7,6 +7,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/Autumn-27/artex/agent"
+	"github.com/Autumn-27/artex/internal/sandbox"
+	"github.com/Autumn-27/artex/internal/toolguard"
+	"github.com/Autumn-27/norma/llm"
+	"github.com/Autumn-27/norma/mcp"
+	"github.com/Autumn-27/norma/permission"
+	actool "github.com/Autumn-27/norma/tool"
 	"io"
 	"net"
 	"net/url"
@@ -15,13 +22,6 @@ import (
 	"sort"
 	"strings"
 	"sync"
-	"github.com/Autumn-27/artex/agent"
-	"github.com/Autumn-27/artex/internal/toolguard"
-	"github.com/Autumn-27/artex/internal/sandbox"
-	"github.com/Autumn-27/norma/llm"
-	"github.com/Autumn-27/norma/mcp"
-	"github.com/Autumn-27/norma/permission"
-	actool "github.com/Autumn-27/norma/tool"
 )
 
 type stdioRPCRequest struct {
@@ -91,13 +91,13 @@ func (t *tailBuffer) String() string {
 // such as Playwright's browser_take_screenshot resolve relative paths inside
 // the active agent session/workspace rather than the server binary's CWD).
 type stdioMCPClient struct {
-	server  string
-	w       io.Writer
-	mu      sync.Mutex
-	nextID  int
-	pending map[int]chan stdioRPCResponse
-	closeCh chan struct{}
-	once    sync.Once
+	server      string
+	w           io.Writer
+	mu          sync.Mutex
+	nextID      int
+	pending     map[int]chan stdioRPCResponse
+	closeCh     chan struct{}
+	once        sync.Once
 	cmd         *exec.Cmd
 	stream      *sandbox.StreamSession
 	stdin       io.Closer

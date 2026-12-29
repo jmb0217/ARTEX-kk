@@ -200,10 +200,10 @@ func (s *Server) delegateToTask(ctx context.Context, in json.RawMessage, pick fu
 	if s.m.Assets() != nil {
 		tsx.SetAssetStore(s.m.Assets(), s.m.Assets().Companies())
 	}
-	tsx.SetNotify(t.Notify)                  // 通用唤醒（无专用回调的写操作走它；读工具为 no-op）
+	tsx.SetNotify(t.Notify)                       // 通用唤醒（无专用回调的写操作走它；读工具为 no-op）
 	tsx.SetResumeTask(func() { s.reviveTask(t) }) // set_task_goals / add_task_intent → 把已完成/暂停的任务拉回 running
-	tsx.SetNotifyGoal(t.NotifyGoal)          // set_task_goals → 记一条「人新增了 N 个目标：…」触发并唤醒 planner
-	tsx.SetNotifyHint(t.NotifyHint)          // add_hint → 记一条「人新增了 N 条战略提示：…」触发并唤醒 planner
+	tsx.SetNotifyGoal(t.NotifyGoal)               // set_task_goals → 记一条「人新增了 N 个目标：…」触发并唤醒 planner
+	tsx.SetNotifyHint(t.NotifyHint)               // add_hint → 记一条「人新增了 N 条战略提示：…」触发并唤醒 planner
 	return pick(tsx).Call(ctx, inner, nil)
 }
 
@@ -725,6 +725,7 @@ func (s *Server) seedOrchestrationTools() {
 	s.seedFindingTrafficTools() // 增加可选证据参数及只读证据工具，保留用户配置
 	s.seedFindingWorkflowTools()
 	s.seedFindingCaseTools()
+	s.migrateAssuranceMechanism() // 验收门禁：提示词/工具语义升级（一次性）
 	// 注：pentest 的默认工具绑定无需迁移——BuiltinToolSeeds 在全新初始化时就把
 	// list_assets/insert_assets/report_finding/list_findings/list_companies 连同
 	// pentest 一起 seed 好了（项目尚无旧库，不做迁移）。

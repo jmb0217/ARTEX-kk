@@ -4,11 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	actool "github.com/Autumn-27/norma/tool"
 	"log"
 	"strconv"
 	"strings"
 	"time"
-	actool "github.com/Autumn-27/norma/tool"
 )
 
 func parseInt64Flexible(raw json.RawMessage) (int64, bool) {
@@ -186,21 +186,21 @@ func (s *Server) toolUpdateTaskSchedule() actool.CoreTool {
 				return actool.Errorf("数据库未初始化"), nil
 			}
 			var a struct {
-				ScheduleID       json.RawMessage   `json:"schedule_id"`
-				Name             *string           `json:"name"`
-				Enabled          *bool             `json:"enabled"`
-				TimezoneMode     *string           `json:"timezone_mode"`
-				ScheduleType     *string           `json:"schedule_type"`
-				RunDate          *string           `json:"run_date"`
-				EndDate          *string           `json:"end_date"`
-				Weekdays         *[]int            `json:"weekdays"`
-				StartTime        *string           `json:"start_time"`
-				EndTime          *string           `json:"end_time"`
-				StartImmediately *bool             `json:"start_immediately"`
+				ScheduleID       json.RawMessage    `json:"schedule_id"`
+				Name             *string            `json:"name"`
+				Enabled          *bool              `json:"enabled"`
+				TimezoneMode     *string            `json:"timezone_mode"`
+				ScheduleType     *string            `json:"schedule_type"`
+				RunDate          *string            `json:"run_date"`
+				EndDate          *string            `json:"end_date"`
+				Weekdays         *[]int             `json:"weekdays"`
+				StartTime        *string            `json:"start_time"`
+				EndTime          *string            `json:"end_time"`
+				StartImmediately *bool              `json:"start_immediately"`
 				TaskIDs          *[]json.RawMessage `json:"task_ids"`
-				ProxyMode        *string           `json:"proxy_mode"`
-				ProxyPoolID      *string           `json:"proxy_pool_id"`
-				ProxyURL         *string           `json:"proxy_url"`
+				ProxyMode        *string            `json:"proxy_mode"`
+				ProxyPoolID      *string            `json:"proxy_pool_id"`
+				ProxyURL         *string            `json:"proxy_url"`
 			}
 			if err := json.Unmarshal(in, &a); err != nil {
 				return actool.Errorf("参数无效: " + err.Error()), nil

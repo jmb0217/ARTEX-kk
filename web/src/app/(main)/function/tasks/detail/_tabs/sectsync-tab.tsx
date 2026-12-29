@@ -46,6 +46,7 @@ export function SectsyncTab({ taskId }: { taskId: string }) {
   const [loadingFindings, setLoadingFindings] = React.useState(true);
   const [selected, setSelected] = React.useState<Set<string>>(new Set());
   const [orders, setOrders] = React.useState<SectsyncOrder[]>([]);
+  const [mode, setMode] = React.useState<"page" | "api" | null>(null);
   const [configReady, setConfigReady] = React.useState<boolean | null>(null);
   const [pushing, setPushing] = React.useState(false);
   const [verifyingId, setVerifyingId] = React.useState<number | null>(null);
@@ -144,13 +145,10 @@ export function SectsyncTab({ taskId }: { taskId: string }) {
     api
       .sectsyncConfig()
       .then((c) => {
+        setMode(c.mode === "api" ? "api" : "page");
         const ready =
           c.mode === "api"
-            ? !!c.enabled &&
-              !!c.api_base_url &&
-              !!c.api_app_id &&
-              !!c.api_app_secret_set &&
-              !!c.creator_id
+            ? !!c.enabled && !!c.api_env_ready && !!c.creator_id
             : !!c.enabled && !!c.token_set;
         setConfigReady(ready);
       })
@@ -190,12 +188,29 @@ export function SectsyncTab({ taskId }: { taskId: string }) {
       toast.error(ui("sectsync.userIdRequired"));
       return;
     }
+    if (!/^[0-9]+$/.test(uid)) {
+      toast.error(ui("sectsync.userIdInvalid"));
+      return;
+    }
     setTestingConn(true);
     try {
       const r = await api.sectsyncTest(uid);
-      toast.success(liveUI("sectsync.testOk", { name: r.user_name || "-" }));
+      if (mode === "api") {
+        toast.success(
+          liveUI("sectsync.apiTaskConfigValid", {
+            creator: r.creator_name || r.creator_id || r.user_name || r.user_id || "-",
+            principal: r.principal_id || uid,
+          }),
+        );
+      } else {
+        toast.success(liveUI("sectsync.testOk", { name: r.user_name || "-" }));
+      }
     } catch (e) {
-      toast.error(liveUI("sectsync.testFailed", { message: (e as Error).message }));
+      if (mode === "api") {
+        toast.error(liveUI("sectsync.apiTaskCheckFailed", { message: (e as Error).message }));
+      } else {
+        toast.error(liveUI("sectsync.testFailed", { message: (e as Error).message }));
+      }
     } finally {
       setTestingConn(false);
     }
@@ -259,6 +274,11 @@ export function SectsyncTab({ taskId }: { taskId: string }) {
         <CardHeader className="flex flex-row items-center justify-between">
           <CardTitle className="flex items-center gap-2 text-base">
             <SendIcon className="size-4" /> {ui("sectsync.tabTitle")}
+            {mode && (
+              <Badge variant="secondary" className="font-normal text-xs">
+                {mode === "api" ? ui("sectsync.modeApi") : ui("sectsync.modeJwt")}
+              </Badge>
+            )}
           </CardTitle>
           <div className="flex items-center gap-2">
             <Button
@@ -309,26 +329,39 @@ export function SectsyncTab({ taskId }: { taskId: string }) {
           </div>
         </CardHeader>
         <CardContent className="space-y-3">
-          {/* 任务级负责人工号：工单处理对象，推送前必须设置。 */}
-          <div className="flex flex-wrap items-end gap-2">
-            <div className="w-56 space-y-1.5">
-              <Label htmlFor="sectsync-task-userid">{ui("sectsync.userId")}</Label>
-              <Input
-                id="sectsync-task-userid"
-                placeholder="23001056"
-                value={userId}
-                onChange={(e) => {
-                  setUserId(e.target.value);
-                  setUserIdDirty(true);
-                }}
-              />
+          {/* 任务级负责人工号：JWT 模式下作为 principalId；API 模式下同时作为 principalId 和 systemPrincipalId。 */}
+          <div className="space-y-1.5">
+            <div className="flex flex-wrap items-end gap-2">
+              <div className="w-56 space-y-1.5">
+                <Label htmlFor="sectsync-task-userid">
+                  {mode === "api" ? ui("sectsync.userIdLabelApi") : ui("sectsync.userIdLabelJwt")}
+                </Label>
+                <Input
+                  id="sectsync-task-userid"
+                  placeholder="10001001"
+                  value={userId}
+                  onChange={(e) => {
+                    setUserId(e.target.value);
+                    setUserIdDirty(true);
+                  }}
+                />
+              </div>
+              <Button variant="outline" size="sm" disabled={!userIdDirty || savingUserId} onClick={saveUserId}>
+                {savingUserId ? ui("sectsync.saving") : ui("sectsync.saveUserId")}
+              </Button>
+              <Button variant="outline" size="sm" disabled={testingConn || !userId.trim()} onClick={testConn}>
+                {testingConn
+                  ? mode === "api"
+                    ? ui("sectsync.checkingToken")
+                    : ui("sectsync.testing")
+                  : mode === "api"
+                    ? ui("sectsync.checkApiConfig")
+                    : ui("sectsync.test")}
+              </Button>
             </div>
-            <Button variant="outline" size="sm" disabled={!userIdDirty || savingUserId} onClick={saveUserId}>
-              {savingUserId ? ui("sectsync.saving") : ui("sectsync.saveUserId")}
-            </Button>
-            <Button variant="outline" size="sm" disabled={testingConn || !userId.trim()} onClick={testConn}>
-              {testingConn ? ui("sectsync.testing") : ui("sectsync.test")}
-            </Button>
+            <p className="text-muted-foreground text-xs">
+              {mode === "api" ? ui("sectsync.userIdHintApi") : ui("sectsync.userIdHintJwt")}
+            </p>
           </div>
           {configReady === false && <p className="text-xs text-muted-foreground">{ui("sectsync.configMissing")}</p>}
           {loadingFindings && <p className="text-muted-foreground text-sm">{ui("sectsync.loadingOrders")}</p>}

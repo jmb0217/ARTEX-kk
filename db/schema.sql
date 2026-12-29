@@ -1840,3 +1840,140 @@ CREATE INDEX IF NOT EXISTS idx_sects_retest_links_finding ON sectsync_retest_lin
 ALTER TABLE sectsync_orders ADD COLUMN IF NOT EXISTS domain TEXT NOT NULL DEFAULT '';
 ALTER TABLE sectsync_orders ADD COLUMN IF NOT EXISTS principal_id TEXT NOT NULL DEFAULT '';
 ALTER TABLE sectsync_orders ADD COLUMN IF NOT EXISTS principal_name TEXT NOT NULL DEFAULT '';
+
+-- =====================================================================
+-- P. 渗透任务验收门禁：验收/覆盖账本、假设与持久任务队列
+--
+-- 设计目标：
+--   1) 计划者/执行者不能自报「目标达成」；任务关闭由服务端依据账本与证据判定。
+--   2) 用户无需枚举漏洞类型：建模者结合资产攻击面+内置方法学生成验收项，
+--      覆盖评审补充盲点，finding 驱动链猎人派生新的验收项。
+--   3) 验证、链分析和建模都是持久化任务，重启后继续；证据失效可重算。
+-- =====================================================================
+
+CREATE TABLE IF NOT EXISTS task_assurance (
+    task_id          BIGINT PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE,
+    exploration_id   BIGINT NOT NULL REFERENCES explorations(id) ON DELETE CASCADE,
+    status           TEXT NOT NULL DEFAULT 'pending'
+                     CHECK (status IN ('pending','modeling','testing','closing','done','partial','blocked')),
+    generation       BIGINT NOT NULL DEFAULT 0,
+    modeler_runs     INTEGER NOT NULL DEFAULT 0,
+    critic_runs      INTEGER NOT NULL DEFAULT 0,
+    chain_runs       INTEGER NOT NULL DEFAULT 0,
+    verifier_runs    INTEGER NOT NULL DEFAULT 0,
+    last_closure     JSONB NOT NULL DEFAULT '{}'::jsonb,
+    gap_summary      TEXT NOT NULL DEFAULT '',
+    last_modeled_at  TIMESTAMPTZ,
+    closed_at        TIMESTAMPTZ,
+    created_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at       TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+DROP TRIGGER IF EXISTS trg_task_assurance_upd ON task_assurance;
+CREATE TRIGGER trg_task_assurance_upd BEFORE UPDATE ON task_assurance
+    FOR EACH ROW EXECUTE FUNCTION set_updated_at();
+
+-- 验收/覆盖账本：一条记录既可以是验收项（必须给出确认/否定/不适用结论），
+-- 也可以是建模者/链猎人提出的漏洞假设与覆盖边界（已测面+证据+未测边界）。
+CREATE TABLE IF NOT EXISTS acceptance_criteria (
+    id                   BIGSERIAL PRIMARY KEY,
+    task_id              BIGINT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    exploration_id       BIGINT NOT NULL REFERENCES explorations(id) ON DELETE CASCADE,
+    goal_node_id         BIGINT REFERENCES exploration_nodes(id) ON DELETE SET NULL,
+    dedupe_key           TEXT NOT NULL,
+    statement            TEXT NOT NULL,
+    vuln_class           TEXT NOT NULL DEFAULT '',
+    surface              TEXT NOT NULL DEFAULT '',
+    kind                 TEXT NOT NULL DEFAULT 'coverage'
+                         CHECK (kind IN ('coverage','hypothesis','goal','chain','negative_boundary','constraint')),
+    source               TEXT NOT NULL DEFAULT 'modeler'
+                         CHECK (source IN ('baseline','modeler','critic','chain','planner','worker','human','system')),
+    required             BOOLEAN NOT NULL DEFAULT true,
+    priority             INTEGER NOT NULL DEFAULT 5,
+    -- 最终状态只能由服务端验证器/门禁或人工确认写入；open/testing 是进行态。
+    status               TEXT NOT NULL DEFAULT 'open'
+                         CHECK (status IN ('open','testing','confirmed','negative','na','needs_human','blocked','invalidated')),
+    applicability_note   TEXT NOT NULL DEFAULT '',
+    test_guidance        TEXT NOT NULL DEFAULT '',
+    reason               TEXT NOT NULL DEFAULT '',
+    tested_surfaces      JSONB NOT NULL DEFAULT '[]'::jsonb,
+    untested_boundary    TEXT NOT NULL DEFAULT '',
+    evidence_refs        JSONB NOT NULL DEFAULT '[]'::jsonb,
+    parent_refs          JSONB NOT NULL DEFAULT '[]'::jsonb,
+    -- proposal 保存执行者提交的待验证结论（状态/证据/已测面/未测边界/理由/提交者），
+    -- 验证器检查通过后才写回上面的最终列。
+    proposal             JSONB NOT NULL DEFAULT '{}'::jsonb,
+    verifier_verdict     TEXT NOT NULL DEFAULT '',
+    verifier_reason      TEXT NOT NULL DEFAULT '',
+    verified_at          TIMESTAMPTZ,
+    attempt_count        INTEGER NOT NULL DEFAULT 0,
+    revision             BIGINT NOT NULL DEFAULT 0,
+    created_at           TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at           TIMESTAMPTZ NOT NULL DEFAULT now(),
+    completed_at         TIMESTAMPTZ,
+    UNIQUE(task_id, dedupe_key)
+);
+CREATE INDEX IF NOT EXISTS idx_acceptance_criteria_task ON acceptance_criteria(task_id, required, status, priority);
+CREATE INDEX IF NOT EXISTS idx_acceptance_criteria_source ON acceptance_criteria(task_id, source);
+CREATE INDEX IF NOT EXISTS idx_acceptance_criteria_evidence ON acceptance_criteria USING GIN(evidence_refs jsonb_path_ops);
+CREATE INDEX IF NOT EXISTS idx_acceptance_criteria_parent ON acceptance_criteria USING GIN(parent_refs jsonb_path_ops);
+DROP TRIGGER IF EXISTS trg_acceptance_criteria_upd ON acceptance_criteria;
+CREATE TRIGGER trg_acceptance_criteria_upd BEFORE UPDATE ON acceptance_criteria
+    FOR EACH ROW EXECUTE FUNCTION set_updated_at();
+
+-- 持久化代理任务队列：modeler（攻击面建模）/critic（覆盖盲点评审）/
+-- chain（finding 驱动利用链分析）/verify（独立证据验证）。
+-- 去重键保证同一 finding、同一验收项同一提案不会被重复排队。
+CREATE TABLE IF NOT EXISTS task_assurance_jobs (
+    id             BIGSERIAL PRIMARY KEY,
+    task_id        BIGINT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    exploration_id BIGINT NOT NULL REFERENCES explorations(id) ON DELETE CASCADE,
+    kind           TEXT NOT NULL CHECK (kind IN ('modeler','critic','chain','verify')),
+    dedupe_key     TEXT NOT NULL,
+    payload        JSONB NOT NULL DEFAULT '{}'::jsonb,
+    status         TEXT NOT NULL DEFAULT 'pending'
+                   CHECK (status IN ('pending','running','done','failed','skipped')),
+    attempts       INTEGER NOT NULL DEFAULT 0,
+    max_attempts   INTEGER NOT NULL DEFAULT 3,
+    last_error     TEXT NOT NULL DEFAULT '',
+    result         JSONB NOT NULL DEFAULT '{}'::jsonb,
+    available_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+    created_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+    claimed_at     TIMESTAMPTZ,
+    completed_at   TIMESTAMPTZ,
+    UNIQUE(task_id, kind, dedupe_key)
+);
+CREATE INDEX IF NOT EXISTS idx_assurance_jobs_pending ON task_assurance_jobs(status, available_at, id);
+CREATE INDEX IF NOT EXISTS idx_assurance_jobs_task ON task_assurance_jobs(task_id, kind, status);
+
+-- finding 一经落库（无论经 report_finding 还是其它写入路径），在同一事务里
+-- 入队一条链分析任务。这里用触发器而不是 Go 回调，避免任何路径漏排。
+CREATE OR REPLACE FUNCTION enqueue_finding_chain_job() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+    exp_id BIGINT;
+BEGIN
+    IF NEW.task_id IS NULL THEN
+        RETURN NEW;
+    END IF;
+    SELECT exploration_id INTO exp_id FROM tasks WHERE id = NEW.task_id;
+    IF exp_id IS NULL THEN
+        RETURN NEW;
+    END IF;
+    INSERT INTO task_assurance_jobs(task_id, exploration_id, kind, dedupe_key, payload)
+    VALUES (
+        NEW.task_id, exp_id, 'chain', 'finding:' || NEW.id,
+        jsonb_build_object(
+            'finding_id', NEW.id,
+            'finding_node_id', COALESCE(NEW.node_id, 0),
+            'vulnclass', COALESCE(NEW.vulnclass, ''),
+            'name', COALESCE(NEW.name, ''),
+            'severity', COALESCE(NEW.severity, ''),
+            'summary', COALESCE(NEW.summary, '')
+        )
+    )
+    ON CONFLICT (task_id, kind, dedupe_key) DO NOTHING;
+    RETURN NEW;
+END;
+$$;
+DROP TRIGGER IF EXISTS trg_findings_chain_job ON findings;
+CREATE TRIGGER trg_findings_chain_job AFTER INSERT ON findings
+    FOR EACH ROW EXECUTE FUNCTION enqueue_finding_chain_job();

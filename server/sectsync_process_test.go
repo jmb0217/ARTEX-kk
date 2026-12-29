@@ -72,7 +72,7 @@ func TestSectsyncValidateMappingAndHelpers(t *testing.T) {
 			t.Fatalf("pending(%q,%v) = %v, want %v", tc.status, tc.valid, got, tc.want)
 		}
 	}
-	if got, err := sectsyncAuditorID(sectsync.Config{Token: sectsyncTestJWT("23001056")}); err != nil || got != "23001056" {
+	if got, err := sectsyncAuditorID(sectsync.Config{Token: sectsyncTestJWT("10001001")}); err != nil || got != "10001001" {
 		t.Fatalf("auditor = %q err=%v", got, err)
 	}
 	if _, err := sectsyncAuditorID(sectsync.Config{Token: "not-a-jwt"}); err == nil {
@@ -147,15 +147,15 @@ func TestSectsyncProcessSubordersQuery(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		nameB := sectsync.BuildSuborderName("medium", "漏洞B", "XSS")
 		_, _ = fmt.Fprintf(w, `{"code":200,"message":"操作成功","data":{"total":3,"list":[
-{"id":501,"subId":"SNOW-501","name":"[HIGH] 平台旧名","level":"HIGH","ip":"10.0.0.1","assetName":"a.example.com","vulClassify":"SQLi","verifyMode":"manual","status":"2","validateResult":null},
-{"id":502,"subId":"SNOW-502","name":%q,"level":"MEDIUM","ip":"10.0.0.2","assetName":"b.example.com","vulClassify":"XSS","verifyMode":"manual","status":"4","validateResult":true},
-{"id":503,"subId":"SNOW-503","name":"[LOW] 未知漏洞","level":"LOW","ip":"10.0.0.3","assetName":"c.example.com","vulClassify":"Info","verifyMode":"manual","status":"2","validateResult":null}
+{"id":501,"subId":"SNOW-501","name":"[HIGH] 平台旧名","level":"HIGH","ip":"192.0.2.1","assetName":"a.example.com","vulClassify":"SQLi","verifyMode":"manual","status":"2","validateResult":null},
+{"id":502,"subId":"SNOW-502","name":%q,"level":"MEDIUM","ip":"192.0.2.2","assetName":"b.example.com","vulClassify":"XSS","verifyMode":"manual","status":"4","validateResult":true},
+{"id":503,"subId":"SNOW-503","name":"[LOW] 未知漏洞","level":"LOW","ip":"192.0.2.3","assetName":"c.example.com","vulClassify":"Info","verifyMode":"manual","status":"2","validateResult":null}
 ]}}`, nameB)
 	}))
 	defer srv.Close()
 
 	if err := pg.SetSetting(db.SettingSectsyncConfig,
-		fmt.Sprintf(`{"enabled":true,"base_url":%q,"token":%q,"mode":"page"}`, srv.URL, sectsyncTestJWT("23001056"))); err != nil {
+		fmt.Sprintf(`{"enabled":true,"base_url":%q,"token":%q,"mode":"page"}`, srv.URL, sectsyncTestJWT("10001001"))); err != nil {
 		t.Fatal(err)
 	}
 
@@ -278,7 +278,7 @@ func TestSectsyncRetestGatePassBatch(t *testing.T) {
 	srv, audits, _ := setupSectsyncMockAudit(t)
 	pg := s.m.pg
 	if err := pg.SetSetting(db.SettingSectsyncConfig,
-		fmt.Sprintf(`{"enabled":true,"base_url":%q,"token":%q,"mode":"page"}`, srv.URL, sectsyncTestJWT("23001056"))); err != nil {
+		fmt.Sprintf(`{"enabled":true,"base_url":%q,"token":%q,"mode":"page"}`, srv.URL, sectsyncTestJWT("10001001"))); err != nil {
 		t.Fatal(err)
 	}
 	order, err := pg.InsertSectsyncOrder(context.Background(), &db.SectsyncOrder{
@@ -348,7 +348,7 @@ func TestSectsyncRetestGatePassBatch(t *testing.T) {
 		t.Fatalf("want 1 batched audit call, got %d: %v", len(*audits), *audits)
 	}
 	payload := (*audits)[0]
-	if payload["processId"] != float64(43184) || payload["auditorId"] != "23001056" ||
+	if payload["processId"] != float64(43184) || payload["auditorId"] != "10001001" ||
 		payload["validateResult"] != true || payload["validateRemark"] != "<p>已修复</p>" ||
 		payload["validateAttachmentName"] != "" || payload["validateAttachmentUrl"] != "" {
 		t.Fatalf("unexpected audit payload: %v", payload)
@@ -365,7 +365,7 @@ func TestSectsyncRetestGatePassBatch(t *testing.T) {
 			t.Fatalf("get link %d: %+v err=%v", id, got, err)
 		}
 		if got.Status != "written" || got.ValidateResult != 1 || got.ValidateRemark != "<p>已修复</p>" ||
-			got.AuditorID != "23001056" || got.WrittenAt == nil || got.Error != "" {
+			got.AuditorID != "10001001" || got.WrittenAt == nil || got.Error != "" {
 			t.Fatalf("link %d not written: %+v", id, got)
 		}
 	}
@@ -392,7 +392,7 @@ func TestSectsyncRetestGateFailSendAndRetry(t *testing.T) {
 	failAudit.Store(true)
 	pg := s.m.pg
 	if err := pg.SetSetting(db.SettingSectsyncConfig,
-		fmt.Sprintf(`{"enabled":true,"base_url":%q,"token":%q,"mode":"page"}`, srv.URL, sectsyncTestJWT("23001056"))); err != nil {
+		fmt.Sprintf(`{"enabled":true,"base_url":%q,"token":%q,"mode":"page"}`, srv.URL, sectsyncTestJWT("10001001"))); err != nil {
 		t.Fatal(err)
 	}
 	order, err := pg.InsertSectsyncOrder(context.Background(), &db.SectsyncOrder{
@@ -466,14 +466,14 @@ func TestSectsyncRetestGateFailSendAndRetry(t *testing.T) {
 		t.Fatalf("get link: %+v err=%v", after, err)
 	}
 	if after.Status != "written" || after.ValidateResult != 2 || after.ValidateRemark != wantRemark ||
-		after.Error != "" || after.WrittenAt == nil || after.AuditorID != "23001056" {
+		after.Error != "" || after.WrittenAt == nil || after.AuditorID != "10001001" {
 		t.Fatalf("retried link unexpected: %+v", after)
 	}
 	if len(*audits) != 2 || (*audits)[1]["suborderIdList"] == nil {
 		t.Fatalf("second audit call unexpected: %v", *audits)
 	}
 	second := (*audits)[1]
-	if second["processId"] != float64(43185) || second["auditorId"] != "23001056" ||
+	if second["processId"] != float64(43185) || second["auditorId"] != "10001001" ||
 		second["validateResult"] != false || second["validateRemark"] != wantRemark {
 		t.Fatalf("second audit payload unexpected: %v", second)
 	}
@@ -495,7 +495,7 @@ func TestSectsyncRetestGateFailGrouping(t *testing.T) {
 	srv, audits, _ := setupSectsyncMockAudit(t)
 	pg := s.m.pg
 	if err := pg.SetSetting(db.SettingSectsyncConfig,
-		fmt.Sprintf(`{"enabled":true,"base_url":%q,"token":%q,"mode":"page"}`, srv.URL, sectsyncTestJWT("23001056"))); err != nil {
+		fmt.Sprintf(`{"enabled":true,"base_url":%q,"token":%q,"mode":"page"}`, srv.URL, sectsyncTestJWT("10001001"))); err != nil {
 		t.Fatal(err)
 	}
 	order, err := pg.InsertSectsyncOrder(context.Background(), &db.SectsyncOrder{
@@ -552,7 +552,7 @@ func TestSectsyncRetestGateFailGrouping(t *testing.T) {
 	for _, id := range []int64{link1.ID, link2.ID} {
 		got, err := pg.GetSectsyncRetestLink(context.Background(), id)
 		if err != nil || got == nil || got.Status != "written" || got.ValidateResult != 2 ||
-			got.ValidateRemark != wantRemark || got.AuditorID != "23001056" || got.WrittenAt == nil {
+			got.ValidateRemark != wantRemark || got.AuditorID != "10001001" || got.WrittenAt == nil {
 			t.Fatalf("grouped link %d unexpected: %+v err=%v", id, got, err)
 		}
 	}
@@ -565,8 +565,8 @@ func TestSectsyncOrdersListCleansLegacyDomain(t *testing.T) {
 	ctx := context.Background()
 	o, err := pg.InsertSectsyncOrder(ctx, &db.SectsyncOrder{
 		OrderID: "ORD-CLEAN", Name: "sectsync-test-domain-clean", Status: "synced",
-		PrincipalID: "23001056", PrincipalName: "测试",
-		Domain: "qysoss.haier.net, qysoss.haier.net（契约锁）",
+		PrincipalID: "10001001", PrincipalName: "测试",
+		Domain: "app.example.com, app.example.com（示例系统）",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -588,11 +588,11 @@ func TestSectsyncOrdersListCleansLegacyDomain(t *testing.T) {
 			break
 		}
 	}
-	if !found || gotDomain != "qysoss.haier.net" {
-		t.Fatalf("listed domain = %q (found=%v), want qysoss.haier.net", gotDomain, found)
+	if !found || gotDomain != "app.example.com" {
+		t.Fatalf("listed domain = %q (found=%v), want app.example.com", gotDomain, found)
 	}
 	after, err := pg.GetSectsyncOrder(ctx, o.ID)
-	if err != nil || after == nil || after.Domain != "qysoss.haier.net" {
+	if err != nil || after == nil || after.Domain != "app.example.com" {
 		t.Fatalf("persisted cleaned domain = %+v err=%v", after, err)
 	}
 }
@@ -604,7 +604,7 @@ func TestSectsyncRetestGateManualOverride(t *testing.T) {
 	srv, audits, _ := setupSectsyncMockAudit(t)
 	pg := s.m.pg
 	if err := pg.SetSetting(db.SettingSectsyncConfig,
-		fmt.Sprintf(`{"enabled":true,"base_url":%q,"token":%q,"mode":"page"}`, srv.URL, sectsyncTestJWT("23001056"))); err != nil {
+		fmt.Sprintf(`{"enabled":true,"base_url":%q,"token":%q,"mode":"page"}`, srv.URL, sectsyncTestJWT("10001001"))); err != nil {
 		t.Fatal(err)
 	}
 	order, err := pg.InsertSectsyncOrder(context.Background(), &db.SectsyncOrder{
@@ -658,7 +658,7 @@ func TestSectsyncRetestGateManualOverride(t *testing.T) {
 	}
 	wantRemark := "<p>复测仍可复现，经评估风险可接受，判定通过。原因：危害较低，风险可接受 &lt;评估&gt;</p>"
 	if got.OverrideResult != 1 || got.OverrideReason != "危害较低，风险可接受 <评估>" ||
-		got.OverrideAt == nil || got.OverrideBy != "23001056" || got.ValidateResult != 1 ||
+		got.OverrideAt == nil || got.OverrideBy != "10001001" || got.ValidateResult != 1 ||
 		got.ValidateRemark != wantRemark || got.Status != "pending" {
 		t.Fatalf("overridden link unexpected: %+v", got)
 	}
@@ -779,7 +779,7 @@ func TestSectsyncProcessOwnershipMismatch(t *testing.T) {
 	}))
 	defer srv.Close()
 	if err := pg.SetSetting(db.SettingSectsyncConfig,
-		fmt.Sprintf(`{"enabled":true,"base_url":%q,"token":%q,"mode":"page"}`, srv.URL, sectsyncTestJWT("23001056"))); err != nil {
+		fmt.Sprintf(`{"enabled":true,"base_url":%q,"token":%q,"mode":"page"}`, srv.URL, sectsyncTestJWT("10001001"))); err != nil {
 		t.Fatal(err)
 	}
 
@@ -821,7 +821,7 @@ func TestSectsyncRetestGateFailMergedMode(t *testing.T) {
 	srv, audits, _ := setupSectsyncMockAudit(t)
 	pg := s.m.pg
 	if err := pg.SetSetting(db.SettingSectsyncConfig,
-		fmt.Sprintf(`{"enabled":true,"base_url":%q,"token":%q,"mode":"page"}`, srv.URL, sectsyncTestJWT("23001056"))); err != nil {
+		fmt.Sprintf(`{"enabled":true,"base_url":%q,"token":%q,"mode":"page"}`, srv.URL, sectsyncTestJWT("10001001"))); err != nil {
 		t.Fatal(err)
 	}
 	order, err := pg.InsertSectsyncOrder(context.Background(), &db.SectsyncOrder{

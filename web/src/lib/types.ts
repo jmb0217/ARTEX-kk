@@ -2239,3 +2239,87 @@ export interface ProxyRoutesState {
   containers: ContainerRouteStatusItem[];
   gateway: TransparentGatewayStatus;
 }
+
+// ---- Server-side acceptance / coverage assurance ledger ----
+export interface AssuranceState {
+  task_id: string;
+  exploration_id: string;
+  status: "pending" | "modeling" | "testing" | "closing" | "done" | "partial" | "blocked" | string;
+  generation: number;
+  modeler_runs: number;
+  critic_runs: number;
+  chain_runs: number;
+  verifier_runs: number;
+  gap_summary?: string;
+  last_modeled_at?: string;
+  closed_at?: string;
+}
+
+export interface AssuranceEvidenceRef {
+  kind: "node" | "finding" | "traffic" | string;
+  id: string;
+  role?: string;
+  note?: string;
+}
+
+export interface AssuranceProposal {
+  status?: string;
+  evidence_refs?: AssuranceEvidenceRef[];
+  tested_surfaces?: string[];
+  untested_boundary?: string;
+  reason?: string;
+  by?: string;
+  submitted_at?: number;
+}
+
+export interface AssuranceCriterion {
+  id: string;
+  task_id: string;
+  statement: string;
+  vuln_class?: string;
+  surface?: string;
+  kind: string;
+  source: string;
+  required: boolean;
+  priority: number;
+  status: "open" | "testing" | "confirmed" | "negative" | "na" | "needs_human" | "blocked" | "invalidated" | string;
+  applicability_note?: string;
+  test_guidance?: string;
+  reason?: string;
+  tested_surfaces?: string[];
+  untested_boundary?: string;
+  evidence_refs?: AssuranceEvidenceRef[];
+  parent_refs?: AssuranceEvidenceRef[];
+  proposal?: AssuranceProposal;
+  verifier_verdict?: string;
+  verifier_reason?: string;
+  attempt_count: number;
+  revision: number;
+}
+
+export interface AssuranceJob {
+  id: string;
+  task_id: string;
+  kind: "modeler" | "critic" | "chain" | "verify" | string;
+  dedupe_key: string;
+  payload?: unknown;
+  status: "pending" | "running" | "done" | "failed" | "skipped" | string;
+  attempts: number;
+  max_attempts: number;
+  last_error?: string;
+  created_at?: string;
+  completed_at?: string;
+}
+
+export interface TaskAssuranceResponse {
+  task_id: string;
+  assurance?: AssuranceState;
+  criteria: AssuranceCriterion[];
+  jobs: AssuranceJob[];
+  summary: {
+    total: number;
+    required: number;
+    resolved: number;
+    by_status: Record<string, number>;
+  };
+}

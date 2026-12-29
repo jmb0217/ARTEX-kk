@@ -74,12 +74,12 @@ type TaskDTO struct {
 	WorkerActualCount  int                `json:"worker_actual_count"` // live pool loops, including draining workers
 	WorkerTargetCount  int                `json:"worker_target_count"` // desired worker slots
 
-	NoResultSeconds     int    `json:"no_result_seconds"`
-	NoResultMinFindings int    `json:"no_result_min_findings"`
-	NoResultMinSeverity string `json:"no_result_min_severity"`
-	StopReason          string `json:"stop_reason"`
-	SectsyncUserID      string `json:"sectsync_user_id"`
-	ProxyRoute *TaskProxyRouteDTO `json:"proxy_route,omitempty"`
+	NoResultSeconds     int                `json:"no_result_seconds"`
+	NoResultMinFindings int                `json:"no_result_min_findings"`
+	NoResultMinSeverity string             `json:"no_result_min_severity"`
+	StopReason          string             `json:"stop_reason"`
+	SectsyncUserID      string             `json:"sectsync_user_id"`
+	ProxyRoute          *TaskProxyRouteDTO `json:"proxy_route,omitempty"`
 }
 
 type ProxyReconnectDTO struct {

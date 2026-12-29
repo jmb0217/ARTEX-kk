@@ -8,6 +8,7 @@ import { ArchiveIcon, ArrowLeftIcon, BrainIcon, CheckIcon, CircleAlertIcon, Paus
 import { toast } from "sonner";
 
 import { IntelligencePanel } from "@/components/intelligence-panel";
+import { TaskProxyPopoverControl } from "@/components/proxy-route-selector";
 import { StatusBadge } from "@/components/status-badge";
 import { TaskLLMProfileChain } from "@/components/task-llm-profile-chain";
 import { TrafficHistory } from "@/components/traffic-history";
@@ -44,7 +45,9 @@ import { api } from "@/lib/api";
 import type { LLMProfile, Task } from "@/lib/types";
 import { MAX_TASK_WORKER_COUNT, parseWorkerCountInput } from "@/lib/types";
 
+import { TaskSandboxControl } from "./_components/task-sandbox-control";
 import { AssetsTab } from "./_tabs/assets-tab";
+import { AssuranceTab } from "./_tabs/assurance-tab";
 import { BroadcastTab } from "./_tabs/broadcast-tab";
 import { CoverageGraphTab } from "./_tabs/coverage-graph-tab";
 import { FilesTab } from "./_tabs/files-tab";
@@ -56,8 +59,6 @@ import { ReportTab } from "./_tabs/report-tab";
 import { RetestsTab } from "./_tabs/retests-tab";
 import { SectsyncTab } from "./_tabs/sectsync-tab";
 import { SessionsTab } from "./_tabs/sessions-tab";
-import { TaskSandboxControl } from "./_components/task-sandbox-control";
-import { TaskProxyPopoverControl } from "@/components/proxy-route-selector";
 
 const TABS = (ui: UITranslate) => [
   { value: "sessions", label: ui("screen.a63280253f17d4") },
@@ -72,6 +73,7 @@ const TABS = (ui: UITranslate) => [
   { value: "files", label: ui("taskFiles.tab") },
   { value: "assets", label: ui("screen.e3a1dbbaefc3d7") },
   { value: "coverage", label: ui("screen.8bd56c272abd3c") },
+  { value: "assurance", label: ui("assurance.tab") },
   { value: "intercept", label: ui("screen.b4c245b6421a35") },
   { value: "report", label: ui("screen.1e8ddd10bafe51") },
 ];
@@ -665,6 +667,9 @@ function TaskDetailInner() {
         </TabsContent>
         <TabsContent value="coverage" className="mt-0">
           <CoverageGraphTab taskId={id} coverageEnabled={task?.coverage_enabled !== false} />
+        </TabsContent>
+        <TabsContent value="assurance" className="mt-0">
+          <AssuranceTab key={id} taskId={id} active={tab === "assurance"} />
         </TabsContent>
         <TabsContent value="intercept" className="mt-0">
           <InterceptTab taskId={id} />

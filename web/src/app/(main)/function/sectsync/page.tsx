@@ -40,10 +40,7 @@ type SectsyncConfig = {
   token_set: boolean;
   token_mask: string;
   has_api_key: boolean;
-  api_base_url: string;
-  api_app_id: string;
-  api_app_secret_set: boolean;
-  api_app_secret_mask: string;
+  api_env_ready: boolean;
   creator_name: string;
   creator_id: string;
 };
@@ -99,9 +96,6 @@ function SettingsCard() {
   const [enabled, setEnabled] = React.useState(false);
   // 模式取值必须与后端一致（page=页面 JWT，api=HMAC 聚合接口）。
   const [mode, setMode] = React.useState("page");
-  const [apiBaseUrl, setApiBaseUrl] = React.useState("");
-  const [apiAppId, setApiAppId] = React.useState("");
-  const [apiAppSecret, setApiAppSecret] = React.useState("");
   const [creatorId, setCreatorId] = React.useState("");
   const [creatorName, setCreatorName] = React.useState("");
   const [saving, setSaving] = React.useState(false);
@@ -115,8 +109,6 @@ function SettingsCard() {
         setBaseUrl(c.base_url ?? "");
         setEnabled(!!c.enabled);
         setMode(c.mode === "api" ? "api" : "page");
-        setApiBaseUrl(c.api_base_url ?? "");
-        setApiAppId(c.api_app_id ?? "");
         setCreatorId(c.creator_id ?? "");
         setCreatorName(c.creator_name ?? "");
       })
@@ -127,9 +119,6 @@ function SettingsCard() {
     if (mode === "page") {
       if (!baseUrl.trim()) return toast.error(ui("sectsync.baseUrlRequired"));
     } else {
-      if (!apiBaseUrl.trim()) return toast.error(ui("sectsync.apiBaseUrlRequired"));
-      if (!apiAppId.trim()) return toast.error(ui("sectsync.apiAppIdRequired"));
-      if (!apiAppSecret.trim() && !config?.api_app_secret_set) return toast.error(ui("sectsync.apiAppSecretRequired"));
       if (!creatorId.trim()) return toast.error(ui("sectsync.apiCreatorIdRequired"));
     }
     setSaving(true);
@@ -139,19 +128,13 @@ function SettingsCard() {
         base_url: baseUrl.trim(),
         mode,
         token: token.trim(),
-        api_base_url: apiBaseUrl.trim(),
-        api_app_id: apiAppId.trim(),
-        api_app_secret: apiAppSecret.trim(),
         creator_id: creatorId.trim(),
         creator_name: creatorName.trim(),
       });
       toast.success(ui("sectsync.saved"));
       setToken("");
-      setApiAppSecret("");
       const c = await api.sectsyncConfig();
       setConfig(c);
-      setApiBaseUrl(c.api_base_url ?? "");
-      setApiAppId(c.api_app_id ?? "");
       setCreatorId(c.creator_id ?? "");
       setCreatorName(c.creator_name ?? "");
     } catch (e) {
@@ -161,17 +144,9 @@ function SettingsCard() {
     }
   };
 
-  // 页面 Token 模式只校验 Token；API 模式没有无副作用的远端探测接口，这里校验 API 配置完整性。
+  // 页面 Token 模式校验 Token；API 模式校验 creatorId 和后端环境变量，不向远端建单。
   const checkToken = async () => {
     if (mode === "api") {
-      if (
-        !apiBaseUrl.trim() ||
-        !apiAppId.trim() ||
-        (!apiAppSecret.trim() && !config?.api_app_secret_set)
-      ) {
-        toast.error(ui("sectsync.apiConfigIncomplete"));
-        return;
-      }
       if (!creatorId.trim()) {
         toast.error(ui("sectsync.apiCreatorIdRequired"));
         return;
@@ -186,9 +161,6 @@ function SettingsCard() {
         token: mode === "page" ? token.trim() : "",
         base_url: mode === "page" ? baseUrl.trim() : "",
         mode,
-        api_base_url: apiBaseUrl.trim(),
-        api_app_id: apiAppId.trim(),
-        api_app_secret: apiAppSecret.trim(),
         creator_id: creatorId.trim(),
       });
       if (mode === "api") {
@@ -327,40 +299,17 @@ function SettingsCard() {
                 {mode === "api" ? ui("sectsync.modeActive") : ui("sectsync.modeStandby")}
               </Badge>
             </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="sectsync-api-base-url">{ui("sectsync.apiBaseUrl")}</Label>
-              <Input
-                id="sectsync-api-base-url"
-                placeholder="http://sec-tickets-api.example.com"
-                value={apiBaseUrl}
-                onChange={(e) => setApiBaseUrl(e.target.value)}
-              />
+            <div
+              className={cn(
+                "flex items-center gap-2 rounded-md border px-3 py-2 text-xs",
+                config?.api_env_ready
+                  ? "border-emerald-600/40 bg-emerald-600/5 text-emerald-700 dark:text-emerald-400"
+                  : "border-amber-600/40 bg-amber-600/5 text-amber-700 dark:text-amber-400",
+              )}
+            >
+              {config?.api_env_ready ? ui("sectsync.apiEnvReady") : ui("sectsync.apiEnvMissing")}
             </div>
-            <div className="grid gap-3 sm:grid-cols-2">
-              <div className="space-y-1.5">
-                <Label htmlFor="sectsync-api-app-id">{ui("sectsync.apiAppId")}</Label>
-                <Input
-                  id="sectsync-api-app-id"
-                  value={apiAppId}
-                  onChange={(e) => setApiAppId(e.target.value)}
-                />
-              </div>
-              <div className="space-y-1.5">
-                <Label htmlFor="sectsync-api-app-secret">{ui("sectsync.apiAppSecret")}</Label>
-                <Input
-                  id="sectsync-api-app-secret"
-                  type="password"
-                  placeholder={
-                    config?.api_app_secret_set
-                      ? config.api_app_secret_mask || ui("sectsync.apiAppSecretMasked")
-                      : ui("sectsync.apiAppSecretPlaceholder")
-                  }
-                  value={apiAppSecret}
-                  onChange={(e) => setApiAppSecret(e.target.value)}
-                  autoComplete="new-password"
-                />
-              </div>
-            </div>
+            <p className="text-muted-foreground text-xs">{ui("sectsync.apiEnvHint")}</p>
             <div className="grid gap-3 sm:grid-cols-2">
               <div className="space-y-1.5">
                 <Label htmlFor="sectsync-creator-id">{ui("sectsync.apiCreatorId")}</Label>

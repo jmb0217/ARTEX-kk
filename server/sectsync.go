@@ -77,7 +77,7 @@ func sectsyncTokenMask(token string) string {
 }
 
 // GET /api/sectsync/config — 读取配置。token/api_key 永不明文回传，
-// 只给 token_set/token_mask/has_api_key。
+// 只给 token_set/token_mask/has_api_key 和 API 后端环境变量是否就绪，不回传任何密钥。
 func (s *Server) sectsyncGetConfig(w http.ResponseWriter, r *http.Request) {
 	pg := s.pg(w)
 	if pg == nil {
@@ -90,18 +90,15 @@ func (s *Server) sectsyncGetConfig(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, 200, map[string]any{
-		"enabled":             cfg.Enabled,
-		"base_url":            cfg.BaseURL,
-		"mode":                cfg.Mode,
-		"token_set":           cfg.Token != "",
-		"token_mask":          sectsyncTokenMask(cfg.Token),
-		"has_api_key":         cfg.APIKey != "",
-		"api_base_url":        cfg.APIBaseURL,
-		"api_app_id":          cfg.APIAppID,
-		"api_app_secret_set":  cfg.APIAppSecret != "",
-		"api_app_secret_mask": sectsyncTokenMask(cfg.APIAppSecret),
-		"creator_id":          cfg.CreatorID,
-		"creator_name":        cfg.CreatorName,
+		"enabled":       cfg.Enabled,
+		"base_url":      cfg.BaseURL,
+		"mode":          cfg.Mode,
+		"token_set":     cfg.Token != "",
+		"token_mask":    sectsyncTokenMask(cfg.Token),
+		"has_api_key":   cfg.APIKey != "",
+		"api_env_ready": sectsyncAPIConfigFromEnv().ready(),
+		"creator_id":    cfg.CreatorID,
+		"creator_name":  cfg.CreatorName,
 	})
 }
 
@@ -115,16 +112,13 @@ func (s *Server) sectsyncPutConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		Enabled      *bool   `json:"enabled"`
-		BaseURL      *string `json:"base_url"`
-		Mode         *string `json:"mode"`
-		Token        *string `json:"token"`
-		APIKey       *string `json:"api_key"`
-		APIBaseURL   *string `json:"api_base_url"`
-		APIAppID     *string `json:"api_app_id"`
-		APIAppSecret *string `json:"api_app_secret"`
-		CreatorID    *string `json:"creator_id"`
-		CreatorName  *string `json:"creator_name"`
+		Enabled     *bool   `json:"enabled"`
+		BaseURL     *string `json:"base_url"`
+		Mode        *string `json:"mode"`
+		Token       *string `json:"token"`
+		APIKey      *string `json:"api_key"`
+		CreatorID   *string `json:"creator_id"`
+		CreatorName *string `json:"creator_name"`
 	}
 	if err := decode(r, &req); err != nil {
 		writeErr(w, 400, "请求格式错误")
@@ -158,15 +152,6 @@ func (s *Server) sectsyncPutConfig(w http.ResponseWriter, r *http.Request) {
 	if req.APIKey != nil && strings.TrimSpace(*req.APIKey) != "" {
 		cfg.APIKey = strings.TrimSpace(*req.APIKey)
 	}
-	if req.APIBaseURL != nil {
-		cfg.APIBaseURL = strings.TrimSpace(*req.APIBaseURL)
-	}
-	if req.APIAppID != nil {
-		cfg.APIAppID = strings.TrimSpace(*req.APIAppID)
-	}
-	if req.APIAppSecret != nil && strings.TrimSpace(*req.APIAppSecret) != "" {
-		cfg.APIAppSecret = strings.TrimSpace(*req.APIAppSecret)
-	}
 	if req.CreatorID != nil {
 		cfg.CreatorID = strings.TrimSpace(*req.CreatorID)
 	}
@@ -177,13 +162,6 @@ func (s *Server) sectsyncPutConfig(w http.ResponseWriter, r *http.Request) {
 		u, err := url.Parse(cfg.BaseURL)
 		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 			writeErr(w, 400, "base_url 必须以 http:// 或 https:// 开头")
-			return
-		}
-	}
-	if cfg.APIBaseURL != "" {
-		u, err := url.Parse(cfg.APIBaseURL)
-		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-			writeErr(w, 400, "api_base_url 必须以 http:// 或 https:// 开头")
 			return
 		}
 	}
@@ -211,15 +189,12 @@ func (s *Server) sectsyncTest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		Token        *string `json:"token"`
-		BaseURL      *string `json:"base_url"`
-		UserID       *string `json:"user_id"`
-		Mode         *string `json:"mode"`
-		APIBaseURL   *string `json:"api_base_url"`
-		APIAppID     *string `json:"api_app_id"`
-		APIAppSecret *string `json:"api_app_secret"`
-		CreatorID    *string `json:"creator_id"`
-		CreatorName  *string `json:"creator_name"`
+		Token       *string `json:"token"`
+		BaseURL     *string `json:"base_url"`
+		UserID      *string `json:"user_id"`
+		Mode        *string `json:"mode"`
+		CreatorID   *string `json:"creator_id"`
+		CreatorName *string `json:"creator_name"`
 	}
 	// 空体是合法请求：直接用已存配置测。
 	if r.ContentLength != 0 {
@@ -240,36 +215,51 @@ func (s *Server) sectsyncTest(w http.ResponseWriter, r *http.Request) {
 			cfg.Mode = m
 		}
 	}
-	if req.APIBaseURL != nil && strings.TrimSpace(*req.APIBaseURL) != "" {
-		cfg.APIBaseURL = strings.TrimSpace(*req.APIBaseURL)
-	}
-	if req.APIAppID != nil && strings.TrimSpace(*req.APIAppID) != "" {
-		cfg.APIAppID = strings.TrimSpace(*req.APIAppID)
-	}
-	if req.APIAppSecret != nil && strings.TrimSpace(*req.APIAppSecret) != "" {
-		cfg.APIAppSecret = strings.TrimSpace(*req.APIAppSecret)
-	}
 	if req.CreatorID != nil && strings.TrimSpace(*req.CreatorID) != "" {
 		cfg.CreatorID = strings.TrimSpace(*req.CreatorID)
 	}
 	if req.CreatorName != nil {
 		cfg.CreatorName = strings.TrimSpace(*req.CreatorName)
 	}
+	requestedUserID := ""
+	if req.UserID != nil {
+		requestedUserID = strings.TrimSpace(*req.UserID)
+	}
 	if cfg.Mode == sectsyncModeAPI {
 		creatorID := strings.TrimSpace(cfg.CreatorID)
 		if creatorID == "" {
-			writeErr(w, 400, "API 模式请填写 creatorId（工单下发者/漏洞验收者工号）")
+			writeErr(w, 400, "API 模式请填写工单下发者/验收者工号")
 			return
 		}
-		if cfg.APIBaseURL == "" || cfg.APIAppID == "" || cfg.APIAppSecret == "" {
-			writeErr(w, 400, "API 模式配置不完整：api_base_url、api_app_id、api_app_secret 均不能为空")
+		if requestedUserID != "" && !sectsyncUserIDRe.MatchString(requestedUserID) {
+			writeErr(w, 400, "负责人工号格式无效（应为纯数字，如 10001001）")
+			return
+		}
+		apiCfg := sectsyncAPIConfigFromEnv()
+		if !apiCfg.ready() {
+			writeErr(w, 400, "API 模式后端环境变量配置不完整：SECTSYNC_API_BASE_URL、SECTSYNC_API_APP_ID、SECTSYNC_API_APP_SECRET 均不能为空")
+			return
+		}
+		if !apiCfg.validBaseURL() {
+			writeErr(w, 400, "后端环境变量 SECTSYNC_API_BASE_URL 必须以 http:// 或 https:// 开头")
 			return
 		}
 		displayName := strings.TrimSpace(cfg.CreatorName)
 		if displayName == "" {
 			displayName = creatorID
 		}
-		writeJSON(w, 200, map[string]any{"ok": true, "user_id": creatorID, "user_name": displayName, "api_mode": true})
+		resp := map[string]any{
+			"ok":           true,
+			"user_id":      creatorID,
+			"user_name":    displayName,
+			"api_mode":     true,
+			"creator_id":   creatorID,
+			"creator_name": displayName,
+		}
+		if requestedUserID != "" {
+			resp["principal_id"] = requestedUserID
+		}
+		writeJSON(w, 200, resp)
 		return
 	}
 	if cfg.Token == "" {
@@ -280,10 +270,7 @@ func (s *Server) sectsyncTest(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "尚未配置 SECTS 平台地址")
 		return
 	}
-	userID := ""
-	if req.UserID != nil {
-		userID = strings.TrimSpace(*req.UserID)
-	}
+	userID := requestedUserID
 	// 未指定工号时（如全局设置页只校验 token 是否有效），从页面 JWT 的
 	// sub 声明解析工号；老配置里存的 user_id 作为兜底。
 	if userID == "" {
@@ -569,7 +556,7 @@ func sectsyncOrderName(domain string) string {
 
 // sectsyncCleanDomain 把资产字段清洗成纯域名/IP：去掉 LLM 或外部导入数据
 // 附带的括号说明、中文注释、端口、路径、CIDR 掩码等多余字符并转小写。
-// 例如 "qysoss.haier.net（契约锁）" → "qysoss.haier.net"。
+// 例如 "app.example.com（示例系统）" → "app.example.com"。
 func sectsyncCleanDomain(raw string) string {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {

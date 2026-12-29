@@ -40,13 +40,13 @@ func (s *Server) getTrafficFlows(w http.ResponseWriter, r *http.Request) {
 		count = total
 	}
 	writeJSON(w, 200, map[string]any{
-		"enabled": s.m.TrafficEnabled(),
+		"enabled":             s.m.TrafficEnabled(),
 		"store_error_traffic": s.storeErrorTrafficEnabled(),
-		"count":   count,
-		"total":   total,
-		"page":    page,
-		"size":    size,
-		"flows":   rows,
+		"count":               count,
+		"total":               total,
+		"page":                page,
+		"size":                size,
+		"flows":               rows,
 	})
 }
 
@@ -126,13 +126,13 @@ func (s *Server) getTrafficDNS(w http.ResponseWriter, r *http.Request) {
 		count = total
 	}
 	writeJSON(w, 200, map[string]any{
-		"enabled": s.m.TrafficEnabled(),
+		"enabled":             s.m.TrafficEnabled(),
 		"store_error_traffic": s.storeErrorTrafficEnabled(),
-		"count":   count,
-		"total":   total,
-		"page":    page,
-		"size":    size,
-		"queries": rows,
+		"count":               count,
+		"total":               total,
+		"page":                page,
+		"size":                size,
+		"queries":             rows,
 	})
 }
 

@@ -90,7 +90,7 @@ func TestTaskReportDocxFillsTemplateAndPreservesParts(t *testing.T) {
 			TestStart:   created,
 			Scope: []DocxScopeRow{
 				{Name: "shop.example.com", Description: "主域名"},
-				{Name: "120.24.39.16:8080", Description: "Web 应用服务"},
+				{Name: "203.0.113.16:8080", Description: "Web 应用服务"},
 			},
 		},
 		TaskName:      "XX商城系统渗透测试",
@@ -134,7 +134,7 @@ func TestTaskReportDocxFillsTemplateAndPreservesParts(t *testing.T) {
 		"涉及资产：http://shop.example.com",
 		"[截图：步骤 1 截图]",
 		"shop.example.com",
-		"120.24.39.16:8080",
+		"203.0.113.16:8080",
 	} {
 		if !strings.Contains(docText, want) {
 			t.Errorf("document.xml missing %q", want)
@@ -157,7 +157,7 @@ func TestTaskReportDocxFillsTemplateAndPreservesParts(t *testing.T) {
 	}
 	for _, name := range []string{"word/header1.xml", "word/header4.xml"} {
 		part := string(got[name])
-		if !strings.Contains(part, "内部资料 妥善保存") || !strings.Contains(part, "海尔集团渗透测试报告") {
+		if !strings.Contains(part, "内部资料 妥善保存") || !strings.Contains(part, "渗透测试报告") {
 			t.Fatalf("%s lost watermark/header text", name)
 		}
 	}

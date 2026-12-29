@@ -32,7 +32,12 @@ web/public/demo-version.json
 # 内网接口资料/技能包/本地验证截图（含内部系统信息或凭据，绝不提交）
 /vul-regulatory-manual-order-api.md
 /create-vuln-order*.zip
+/manual-order-api-guide.md
+/sh.py
+/漏洞验证可能会用到的相关接口.txt
+/XX系统渗透测试报告模板.docx
 /.tmp-report*.md
+/.tmp-*/
 /web/.verify-*.png
 
 # os
@@ -53,8 +58,15 @@ Thumbs.db
 /server/webui/dist/
 /dist/
 
-# JWT 签名密钥（运行时生成，存项目根，绝不提交）
+# 本地环境与密钥文件（绝不提交；.env.example 保留）
+/.env.*
+!/.env.example
 /jwt.key
+*.pem
+*.p12
+*.pfx
+*_rsa
+id_ed25519*
 
 # Docker 部署生成的本地环境与升级回滚快照（含密码/密钥/数据库备份，绝不提交）
 .env

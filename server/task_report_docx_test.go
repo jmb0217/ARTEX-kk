@@ -11,14 +11,14 @@ import (
 
 func TestBuildReportScopeRows(t *testing.T) {
 	rows := []db.TaskScope{
-		{Kind: "company", CompanyName: "海尔集团", Reason: "授权主体"},
-		{Kind: "root_domain", Domain: "haier.com"},
-		{Kind: "subdomain", Domain: "shop.haier.com", Reason: "商城系统"},
+		{Kind: "company", CompanyName: "示例集团", Reason: "授权主体"},
+		{Kind: "root_domain", Domain: "example.com"},
+		{Kind: "subdomain", Domain: "shop.example.com", Reason: "商城系统"},
 		{Kind: "ip", Net: "10.0.0.1/32"},
 		{Kind: "cidr", Net: "10.0.0.0/24", Reason: "内网网段"},
-		{Kind: "icp", Value: "鲁ICP备00000000号"},
-		{Kind: "keyword", Value: "海尔商城"},
-		{Kind: "root_domain", Domain: "haier.com"}, // duplicate
+		{Kind: "icp", Value: "示例ICP备00000000号"},
+		{Kind: "keyword", Value: "示例商城"},
+		{Kind: "root_domain", Domain: "example.com"}, // duplicate
 	}
 	got := buildReportScopeRows(rows)
 	if len(got) != 7 {
@@ -28,14 +28,14 @@ func TestBuildReportScopeRows(t *testing.T) {
 	for _, r := range got {
 		byName[r.Name] = r.Description
 	}
-	if byName["海尔集团"] != "授权主体" {
-		t.Errorf("company description = %q", byName["海尔集团"])
+	if byName["示例集团"] != "授权主体" {
+		t.Errorf("company description = %q", byName["示例集团"])
 	}
-	if byName["haier.com"] != "主域名" {
-		t.Errorf("root domain description = %q", byName["haier.com"])
+	if byName["example.com"] != "主域名" {
+		t.Errorf("root domain description = %q", byName["example.com"])
 	}
-	if byName["shop.haier.com"] != "商城系统" {
-		t.Errorf("subdomain description = %q", byName["shop.haier.com"])
+	if byName["shop.example.com"] != "商城系统" {
+		t.Errorf("subdomain description = %q", byName["shop.example.com"])
 	}
 	if byName["10.0.0.0/24"] != "内网网段" {
 		t.Errorf("cidr description = %q", byName["10.0.0.0/24"])

@@ -18,3 +18,16 @@ bench/.env
 bench/scheduler.py
 bench/entrypoint_v2.sh
 bench/seed_v2.sh
+# 本地敏感文档/报告模板/构建产物（绝不进入镜像上下文）
+docs
+*.docx
+*.zip
+vul-regulatory-manual-order-api.md
+manual-order-api-guide.md
+sh.py
+漏洞验证可能会用到的相关接口.txt
+XX系统渗透测试报告模板.docx
+.artex-deploy
+.tmp-*
+screenshots
+sidequestion/validation-*.json

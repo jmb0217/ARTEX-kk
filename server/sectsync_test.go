@@ -300,7 +300,7 @@ func TestSectsyncTestDerivesUserFromToken(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	payload := base64.RawURLEncoding.EncodeToString([]byte(`{"sub":"23001056"}`))
+	payload := base64.RawURLEncoding.EncodeToString([]byte(`{"sub":"10001001"}`))
 	fakeToken := "h." + payload + ".s"
 	cfg := fmt.Sprintf(`{"enabled":true,"base_url":%q,"token":%q,"mode":"page"}`, srv.URL, fakeToken)
 	if err := m.PG().SetSetting(db.SettingSectsyncConfig, cfg); err != nil {
@@ -310,10 +310,10 @@ func TestSectsyncTestDerivesUserFromToken(t *testing.T) {
 	if code != 200 {
 		t.Fatalf("token check: %d %v", code, out)
 	}
-	if out["user_id"] != "23001056" || out["user_name"] != "测试用户" {
+	if out["user_id"] != "10001001" || out["user_name"] != "测试用户" {
 		t.Fatalf("unexpected response: %v", out)
 	}
-	if probed["userId"] != "23001056" {
-		t.Fatalf("probe userId = %v, want 23001056", probed["userId"])
+	if probed["userId"] != "10001001" {
+		t.Fatalf("probe userId = %v, want 10001001", probed["userId"])
 	}
 }

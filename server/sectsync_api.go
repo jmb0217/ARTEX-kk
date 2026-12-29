@@ -4,6 +4,8 @@ import (
 	"context"
 	"log"
 	"net/http"
+	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -12,7 +14,35 @@ import (
 	"github.com/Autumn-27/artex/sectsync"
 )
 
-const sectsyncModeAPI = "api"
+const (
+	sectsyncModeAPI         = "api"
+	sectsyncEnvAPIBaseURL   = "SECTSYNC_API_BASE_URL"
+	sectsyncEnvAPIAppID     = "SECTSYNC_API_APP_ID"
+	sectsyncEnvAPIAppSecret = "SECTSYNC_API_APP_SECRET"
+)
+
+type sectsyncAPIConfig struct {
+	BaseURL   string
+	AppID     string
+	AppSecret string
+}
+
+func sectsyncAPIConfigFromEnv() sectsyncAPIConfig {
+	return sectsyncAPIConfig{
+		BaseURL:   strings.TrimSpace(os.Getenv(sectsyncEnvAPIBaseURL)),
+		AppID:     strings.TrimSpace(os.Getenv(sectsyncEnvAPIAppID)),
+		AppSecret: strings.TrimSpace(os.Getenv(sectsyncEnvAPIAppSecret)),
+	}
+}
+
+func (c sectsyncAPIConfig) ready() bool {
+	return c.BaseURL != "" && c.AppID != "" && c.AppSecret != ""
+}
+
+func (c sectsyncAPIConfig) validBaseURL() bool {
+	u, err := url.Parse(c.BaseURL)
+	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != ""
+}
 
 // sectsyncPushDispatch routes API mode to the independent aggregated API
 // implementation. The page-JWT handler is kept untouched as the fallback path.
@@ -54,13 +84,18 @@ func (s *Server) sectsyncPushAPI(w http.ResponseWriter, r *http.Request, pg *db.
 		writeErr(w, 400, "SECTS 同步未启用，请先在设置中开启")
 		return
 	}
-	if strings.TrimSpace(cfg.APIBaseURL) == "" || strings.TrimSpace(cfg.APIAppID) == "" || strings.TrimSpace(cfg.APIAppSecret) == "" {
-		writeErr(w, 400, "API 模式配置不完整：api_base_url、api_app_id、api_app_secret 均不能为空")
+	apiCfg := sectsyncAPIConfigFromEnv()
+	if !apiCfg.ready() {
+		writeErr(w, 400, "API 模式后端环境变量配置不完整：SECTSYNC_API_BASE_URL、SECTSYNC_API_APP_ID、SECTSYNC_API_APP_SECRET 均不能为空")
+		return
+	}
+	if !apiCfg.validBaseURL() {
+		writeErr(w, 400, "后端环境变量 SECTSYNC_API_BASE_URL 必须以 http:// 或 https:// 开头")
 		return
 	}
 	creatorID := strings.TrimSpace(cfg.CreatorID)
 	if creatorID == "" {
-		writeErr(w, 400, "API 模式请填写 creatorId（工单下发者/漏洞验收者工号）")
+		writeErr(w, 400, "API 模式请填写工单下发者/验收者工号")
 		return
 	}
 	task, err := pg.GetTask(req.TaskID)
@@ -140,7 +175,7 @@ func (s *Server) sectsyncPushAPI(w http.ResponseWriter, r *http.Request, pg *db.
 		CreatorName:         strings.TrimSpace(cfg.CreatorName),
 		SubOrders:           subOrders,
 	}
-	client := sectsync.NewAPIClient(cfg.APIBaseURL, cfg.APIAppID, cfg.APIAppSecret)
+	client := sectsync.NewAPIClient(apiCfg.BaseURL, apiCfg.AppID, apiCfg.AppSecret)
 	result, err := client.CreateVulOrder(ctx, payload)
 	if err != nil {
 		s.sectsyncFinishFailure(pg, row, err)

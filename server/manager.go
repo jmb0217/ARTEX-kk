@@ -66,12 +66,12 @@ type Task struct {
 	CompanyIDs         []int64 `json:"company_ids,omitempty"`
 	Status             string  `json:"status"` // persisted lifecycle status (done/failed/timeout 为终态；空/其它则由运行态推导)
 	// No-result options are immutable. Mutable checkpoint fields use lifecycleMu.
-	NoResultSeconds      int                    `json:"no_result_seconds"`
-	NoResultMinFindings  int                    `json:"no_result_min_findings"`
-	NoResultMinSeverity  string                 `json:"no_result_min_severity"`
-	NoResultBaseSeconds  int64                  `json:"no_result_base_seconds"`
-	NoResultCheckedAt    int64                  `json:"no_result_checked_at,omitempty"`
-	StopReason           string                 `json:"stop_reason"`
+	NoResultSeconds     int    `json:"no_result_seconds"`
+	NoResultMinFindings int    `json:"no_result_min_findings"`
+	NoResultMinSeverity string `json:"no_result_min_severity"`
+	NoResultBaseSeconds int64  `json:"no_result_base_seconds"`
+	NoResultCheckedAt   int64  `json:"no_result_checked_at,omitempty"`
+	StopReason          string `json:"stop_reason"`
 	// SectsyncUserID SECTS 工单负责人工号（任务级）；空=未设置。
 	SectsyncUserID       string                 `json:"sectsync_user_id"`
 	TimeoutSeconds       int                    `json:"timeout_seconds"`
@@ -161,7 +161,7 @@ func (t *Task) lifecycleSnapshotLocked() taskLifecycleState {
 		FirstRunAt:          t.FirstRunAt,
 		DeadlineAt:          t.DeadlineAt,
 		NoResultBaseSeconds: t.NoResultBaseSeconds, NoResultCheckedAt: t.NoResultCheckedAt, StopReason: t.StopReason,
-		SectsyncUserID: t.SectsyncUserID,
+		SectsyncUserID:      t.SectsyncUserID,
 		ActiveRunSeconds:    t.ActiveRunSeconds,
 		RunSegmentStartedAt: t.RunSegmentStartedAt,
 		SourceTaskIDs:       append([]int64(nil), t.SourceTaskIDs...),
@@ -292,9 +292,9 @@ type Manager struct {
 	// taskStateMu preserves commit order between PostgreSQL lifecycle writes and
 	// their in-memory mirrors. lifecycleMu makes snapshots race-free, but without
 	// this outer write lock an older request could commit first and publish last.
-	taskStateMu         sync.Mutex
-	controlMu           *sync.Mutex // Server's admission/task-control mutex, when attached.
-	mu                  sync.RWMutex
+	taskStateMu               sync.Mutex
+	controlMu                 *sync.Mutex // Server's admission/task-control mutex, when attached.
+	mu                        sync.RWMutex
 	tasks                     map[string]*Task
 	workerConfigChanged       func()
 	taskTerminal              func(taskID, status string)
@@ -2168,6 +2168,7 @@ func (m *Manager) SetTaskStatusGuardedReason(id, status, reason string) (won boo
 	}
 	return true, nil
 }
+
 // SetTaskStatus persists a task's lifecycle status (e.g. "done") and reflects it
 // on the in-memory handle so the derived DTO status shows it without a reload.
 func (m *Manager) SetTaskStatus(id, status string) error {
@@ -2230,6 +2231,7 @@ func (m *Manager) SetTaskStatus(id, status string) error {
 	}
 	return nil
 }
+
 // DeleteTask removes a task and optionally its related global data. Traffic has
 // no task-id column, so related exchanges are resolved by exact hosts from the
 // task's asset rows. Files are staged before the database operation; traffic is

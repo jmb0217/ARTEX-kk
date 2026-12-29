@@ -97,7 +97,7 @@ type APIOrderResult struct {
 // signed by HMAC are the exact bytes sent over the wire.
 func (c *APIClient) CreateVulOrder(ctx context.Context, payload APIOrderPayload) (*APIOrderResult, error) {
 	if c.baseURL == "" || c.appID == "" || c.appSecret == "" {
-		return nil, fmt.Errorf("SECTS API 配置不完整：api_base_url、api_app_id、api_app_secret 均不能为空")
+		return nil, fmt.Errorf("SECTS API 配置不完整：baseURL、appId、appSecret 均不能为空")
 	}
 	body, err := json.Marshal(payload)
 	if err != nil {

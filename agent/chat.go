@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strconv"
 	"time"
 
 	"github.com/Autumn-27/artex/db"
@@ -153,6 +154,11 @@ func (c *ChatAgent) Chat(ctx context.Context, agentKey, sessionID, message strin
 		base = wrapLocalFileTools(base, sessionWorkDir, "")
 	}
 	ctx = WithRunInfo(ctx, RunInfo{SessionID: sessionID, WorkDir: sessionWorkDir, TmpDir: tmpDir})
+	if sbTarget.Scope == sandbox.ScopeTask {
+		if tid, err := strconv.ParseInt(sbTarget.OwnerID, 10, 64); err == nil && tid > 0 {
+			ctx = traffic.WithTaskScope(ctx, traffic.TaskScope{TaskID: tid})
+		}
+	}
 	tools, def, cleanup := AugmentTools(ctx, agentKey, base)
 	defer cleanup()
 

@@ -12,11 +12,11 @@ import (
 	"github.com/Autumn-27/artex/db"
 )
 
-// The template is a copy of XX系统渗透测试报告模板.docx. Keeping it next to the
-// writer lets us preserve the template's styles, three sections, headers/footers,
-// VML watermark, numbering and theme while regenerating only word/document.xml.
+// The embedded generic template lets us preserve styles, three sections,
+// headers/footers, VML watermark, numbering and theme while regenerating only
+// word/document.xml.
 //
-//go:embed templates/penetration_report.docx
+//go:embed templates/penetration_report.tmpl
 var docxTemplate []byte
 
 // DocxScopeRow is one row of the 测试范围 table.

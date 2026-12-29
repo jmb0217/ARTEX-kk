@@ -244,6 +244,11 @@ var builtinAgents = []builtinAgent{
 	{"asset_mapper", "资产梳理", "assistant", "资产梳理助手：汇总公网、边界与内网资产关系，基于真实资产数据解释入站路径，不凭空推断连接。", nil, false, nil},
 	// 渗透测试:内置「独立渗透」agent。经对话页驱动,一人从侦察到收尾走完整条渗透链,自己规划自己执行自己验证。默认开启交互式 shell。
 	{"pentest", "渗透测试", "assistant", "独立渗透 agent：一人从侦察→找攻击面→深入利用→验证→收尾走完整条链，自己规划、自己执行、自己对抗式验证。", nil, true, intp(0)},
+	// 验收/覆盖保障服务角色（服务端一次性 JSON 调用，不进入聊天/编排循环）。
+	{"modeler", "攻击面建模", "assistant", "验收门禁服务角色：根据目标、授权范围、资产攻击面和方法学基线生成可验收的覆盖账本。", nil, false, nil},
+	{"coverage_critic", "覆盖评审", "assistant", "验收门禁服务角色：在关闭前审查覆盖账本盲点并补充验收项。", nil, false, nil},
+	{"chain_hunter", "利用链分析", "assistant", "验收门禁服务角色：基于已确认漏洞推导可验证的链式影响与后续测试项。", nil, false, nil},
+	{"verifier", "证据验证", "assistant", "验收门禁服务角色：独立核对验收项提案与任务内证据，决定是否通过。", nil, false, nil},
 }
 
 // seedBuiltins inserts the fixed built-in agents and their variable catalog (idempotent).

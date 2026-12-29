@@ -53,7 +53,7 @@ func TestSectsyncOrderInsertUpdateAndList(t *testing.T) {
 	}
 	second, err := d.InsertSectsyncOrder(ctx, &SectsyncOrder{
 		Name: "sectsync-test-second", Status: "creating", TaskID: &taskA,
-		FindingIDs: []int64{3}, Domain: "example.com", PrincipalID: "23001056", PrincipalName: "张三",
+		FindingIDs: []int64{3}, Domain: "example.com", PrincipalID: "10001001", PrincipalName: "张三",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -137,7 +137,7 @@ func TestSectsyncOrderBackfillAndVerifyResult(t *testing.T) {
 		t.Fatal(err)
 	}
 	// 补算只填空字段，已有值不覆盖。
-	if err := d.BackfillSectsyncOrderMeta(ctx, row.ID, "a.example.com", "23001056", "张三"); err != nil {
+	if err := d.BackfillSectsyncOrderMeta(ctx, row.ID, "a.example.com", "10001001", "张三"); err != nil {
 		t.Fatal(err)
 	}
 	if err := d.BackfillSectsyncOrderMeta(ctx, row.ID, "other.example.com", "99999999", "李四"); err != nil {
@@ -147,7 +147,7 @@ func TestSectsyncOrderBackfillAndVerifyResult(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Domain != "a.example.com" || got.PrincipalID != "23001056" || got.PrincipalName != "张三" {
+	if got.Domain != "a.example.com" || got.PrincipalID != "10001001" || got.PrincipalName != "张三" {
 		t.Fatalf("backfill overwrote or missed fields: %+v", got)
 	}
 	// 核验结果只改状态/错误/校验时间，不动留档字段。
@@ -159,7 +159,7 @@ func TestSectsyncOrderBackfillAndVerifyResult(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if after.Status != "synced" || after.VerifiedAt == nil || after.Domain != "a.example.com" || after.PrincipalID != "23001056" {
+	if after.Status != "synced" || after.VerifiedAt == nil || after.Domain != "a.example.com" || after.PrincipalID != "10001001" {
 		t.Fatalf("verify result clobbered fields: %+v", after)
 	}
 	if err := d.SetSectsyncOrderVerifyResult(ctx, got.ID, "bogus", "", nil); err == nil {

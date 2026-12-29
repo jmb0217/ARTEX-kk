@@ -175,27 +175,28 @@ type Traffic struct {
 	// through (nil = dial targets directly). Both the intercepted and the
 	// transparent-passthrough paths honor it (go-mitmproxy's getUpstreamConn),
 	// so no host escapes it. Hot-swappable at runtime via SetUpstreamProxy.
-	upstream        atomic.Pointer[url.URL]
-	upstreamMu      sync.RWMutex
-	upstreamFailure func(error)
-	ssrf            atomic.Pointer[ssrfGuard]
-	blacklist       atomic.Pointer[egressBlacklist]
-	blockLog        *blockEventLog
-	attrMu           sync.RWMutex
-	sourceResolver   SourceResolver
-	taskBlacklistFn  TaskBlacklistChecker
-	upstreamResolver UpstreamResolver
-	gatewayToken     string
-	udpPolicy        string
-	dnsUpstream      string
+	upstream          atomic.Pointer[url.URL]
+	upstreamMu        sync.RWMutex
+	upstreamFailure   func(error)
+	ssrf              atomic.Pointer[ssrfGuard]
+	blacklist         atomic.Pointer[egressBlacklist]
+	blockLog          *blockEventLog
+	attrMu            sync.RWMutex
+	sourceResolver    SourceResolver
+	taskBlacklistFn   TaskBlacklistChecker
+	upstreamResolver  UpstreamResolver
+	gatewayToken      string
+	udpPolicy         string
+	dnsUpstream       string
 	storeErrorTraffic atomic.Bool
-	ssrfCfg          *SSRFGuardConfig
-	dnsCache         *dnsReverseCache
-	nfWrites         atomic.Int64
-	dnsWrites        atomic.Int64
-	flowAttr         sync.Map // uuid.UUID -> SourceIdentity
-	connAttr         sync.Map // remoteAddr(string) -> connAttrEntry
+	ssrfCfg           *SSRFGuardConfig
+	dnsCache          *dnsReverseCache
+	nfWrites          atomic.Int64
+	dnsWrites         atomic.Int64
+	flowAttr          sync.Map // uuid.UUID -> SourceIdentity
+	connAttr          sync.Map // remoteAddr(string) -> connAttrEntry
 }
+
 // EnableSSRFGuard installs an outbound destination filter on the recording
 // proxy so sandboxed workloads cannot pivot to localhost, cloud metadata, or
 // ARTEX's own management/database endpoints.
@@ -1737,6 +1738,7 @@ func (t *Traffic) HostsForTask(ownerTaskID string, scope []string) ([]HostCount,
 	}
 	return out, rows.Err()
 }
+
 // Count returns total recorded exchanges.
 func (t *Traffic) Count() (int, error) {
 	var n int
@@ -2620,6 +2622,10 @@ func (t *Traffic) legacyBlobRefs(refs map[string]struct{}) error {
 // substring. Default page size is intentionally small (3) to keep tool results
 // lightweight and capped at 10; page is 0-based (page*limit offset).
 func (t *Traffic) query(host, contains, bodyContains string, page, limit int) ([]ExchangeMeta, error) {
+	return t.queryScoped(host, contains, bodyContains, page, limit, TaskScope{})
+}
+
+func (t *Traffic) queryScoped(host, contains, bodyContains string, page, limit int, scope TaskScope) ([]ExchangeMeta, error) {
 	if limit <= 0 {
 		limit = 3
 	}
@@ -2631,6 +2637,11 @@ func (t *Traffic) query(host, contains, bodyContains string, page, limit int) ([
 	}
 	q := `SELECT id,ts,host,method,url_template,url,status,content_type,resp_len,path FROM exchanges WHERE 1=1`
 	args := []any{}
+	if scope.active() {
+		where, sargs := scope.exchangeWhere("")
+		q += ` AND ` + where
+		args = append(args, sargs...)
+	}
 	if host != "" {
 		hostName, port, err := normalizeSearchHost(host)
 		if err != nil {
@@ -2720,6 +2731,44 @@ func normalizeSearchHost(raw string) (host, port string, err error) {
 	return strings.ToLower(host), port, nil
 }
 
+func (t *Traffic) exchangeAllowed(id string, scope TaskScope) (bool, error) {
+	if !scope.active() {
+		return true, nil
+	}
+	where, args := scope.exchangeWhere("")
+	var host string
+	err := t.db.QueryRow(`SELECT host FROM exchanges WHERE id=? AND `+where, append([]any{id}, args...)...).Scan(&host)
+	if err == sql.ErrNoRows {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return scope.AllowsHost(host), nil
+}
+
+func (t *Traffic) blobAllowed(hash string, scope TaskScope) (bool, error) {
+	if !scope.active() {
+		return true, nil
+	}
+	where, args := scope.exchangeWhere("e")
+	rows, err := t.db.Query(`SELECT e.host FROM blob_refs br JOIN exchanges e ON e.id=br.exchange_id WHERE br.hash=? AND `+where, append([]any{hash}, args...)...)
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var host string
+		if err := rows.Scan(&host); err != nil {
+			return false, err
+		}
+		if scope.AllowsHost(host) {
+			return true, nil
+		}
+	}
+	return false, rows.Err()
+}
+
 // Tools exposes traffic lookup to work agents so they query already-captured
 // traffic instead of re-curling the same resource (token + dedup win).
 func (t *Traffic) Tools() []actool.CoreTool {
@@ -2746,7 +2795,7 @@ func (t *Traffic) Tools() []actool.CoreTool {
 		},
 		ReadOnly:    ro,
 		Permissions: allow,
-		Run: func(_ context.Context, in json.RawMessage, _ *actool.ToolContext) (actool.Result, error) {
+		Run: func(ctx context.Context, in json.RawMessage, _ *actool.ToolContext) (actool.Result, error) {
 			var a struct {
 				Protocol     string
 				Host         string
@@ -2758,6 +2807,15 @@ func (t *Traffic) Tools() []actool.CoreTool {
 				Page         int
 			}
 			_ = json.Unmarshal(in, &a)
+			scope := TaskScopeFrom(ctx)
+			effectiveTaskID := strings.TrimSpace(a.TaskID)
+			if scope.active() {
+				scopeTaskID := strconv.FormatInt(scope.TaskID, 10)
+				if effectiveTaskID != "" && effectiveTaskID != scopeTaskID {
+					return actool.Errorf("task_id 与当前任务不一致；任务流量只能查询本任务范围"), nil
+				}
+				effectiveTaskID = scopeTaskID
+			}
 			proto := strings.ToLower(strings.TrimSpace(a.Protocol))
 			if proto == "" {
 				proto = "http"
@@ -2777,7 +2835,7 @@ func (t *Traffic) Tools() []actool.CoreTool {
 				}
 				rows, _, err := t.PageDNSQueries(DNSQueryFilter{
 					Action:      a.Action,
-					OwnerTaskID: a.TaskID,
+					OwnerTaskID: effectiveTaskID,
 					Query:       kw,
 				}, a.Page, limit)
 				if err != nil {
@@ -2796,7 +2854,7 @@ func (t *Traffic) Tools() []actool.CoreTool {
 				rows, _, err := t.PageNetFlows(NetFlowQuery{
 					Protocol:    proto,
 					Action:      a.Action,
-					OwnerTaskID: a.TaskID,
+					OwnerTaskID: effectiveTaskID,
 					Query:       kw,
 				}, a.Page, limit)
 				if err != nil {
@@ -2811,7 +2869,10 @@ func (t *Traffic) Tools() []actool.CoreTool {
 				if strings.TrimSpace(a.Host) == "" {
 					return actool.Errorf("host 为必填参数：请指定裸主机、主机:端口或完整 URL，避免全库扫描。"), nil
 				}
-				rows, err := t.query(a.Host, a.Contains, a.BodyContains, a.Page, a.Limit)
+				if scope.active() && !scope.AllowsHost(a.Host) {
+					return actool.Errorf("host 不在当前任务批准的主机范围内"), nil
+				}
+				rows, err := t.queryScoped(a.Host, a.Contains, a.BodyContains, a.Page, a.Limit, scope)
 				if err != nil {
 					return actool.Errorf(err.Error()), nil
 				}
@@ -2845,9 +2906,15 @@ func (t *Traffic) Tools() []actool.CoreTool {
 		},
 		ReadOnly:    ro,
 		Permissions: allow,
-		Run: func(_ context.Context, in json.RawMessage, _ *actool.ToolContext) (actool.Result, error) {
+		Run: func(ctx context.Context, in json.RawMessage, _ *actool.ToolContext) (actool.Result, error) {
 			var a struct{ ID string }
 			_ = json.Unmarshal(in, &a)
+			scope := TaskScopeFrom(ctx)
+			if ok, aerr := t.exchangeAllowed(a.ID, scope); aerr != nil {
+				return actool.Errorf("校验流量归属失败: " + aerr.Error()), nil
+			} else if !ok {
+				return actool.Errorf("该流量不属于当前任务或不在批准的主机范围内"), nil
+			}
 			req, resp, err := t.Get(a.ID)
 			if err != nil {
 				return actool.Errorf(err.Error()), nil
@@ -2870,13 +2937,19 @@ func (t *Traffic) Tools() []actool.CoreTool {
 		},
 		ReadOnly:    ro,
 		Permissions: allow,
-		Run: func(_ context.Context, in json.RawMessage, _ *actool.ToolContext) (actool.Result, error) {
+		Run: func(ctx context.Context, in json.RawMessage, _ *actool.ToolContext) (actool.Result, error) {
 			var a struct {
 				Hash   string
 				Offset int64
 				Length int64
 			}
 			_ = json.Unmarshal(in, &a)
+			scope := TaskScopeFrom(ctx)
+			if ok, aerr := t.blobAllowed(a.Hash, scope); aerr != nil {
+				return actool.Errorf("校验正文归属失败: " + aerr.Error()), nil
+			} else if !ok {
+				return actool.Errorf("该正文不属于当前任务或不在批准的主机范围内"), nil
+			}
 			if a.Length <= 0 || a.Length > maxBlobRead {
 				a.Length = maxBlobRead
 			}

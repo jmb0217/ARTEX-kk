@@ -196,6 +196,10 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		provByProfile:  map[int64]*provEntry{}, llmHealth: newLLMHealthRegistry(m.pg),
 		taskAgents: map[string]*taskAgentBundle{}, archiveWake: make(chan struct{}, 1), credentialWake: make(chan struct{}, 1)}
 	m.SetTaskControlMutex(&s.concMu)
+	m.SetTaskTerminalCallback(func(taskID, status string) {
+		s.engine.onTaskTerminal(taskID, status)
+		s.onTaskTerminalAssurance(taskID, status)
+	})
 	s.initSideQuestions()
 	if m.pg != nil {
 		if err := s.basicAuth.load(m.pg); err != nil {
@@ -226,6 +230,8 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		return s.llmOn
 	})
 	s.engine.SetProxyFailureHandler(s.handleProxyFailure)
+	s.engine.SetClosureGate(s.evaluateTaskClosure)
+	s.engine.SetIntentOutcomeHook(s.onWorkerIntentOutcome)
 	if m.traffic != nil {
 		m.traffic.SetUpstreamFailureHandler(s.handleProxyTrafficFailure)
 	}
@@ -314,6 +320,7 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		log.Printf("[engine] no LLM provider configured — engine idle until set via /api/llm or env")
 	}
 	s.restoreTaskRuntimes()
+	s.startAssuranceWorker()
 	s.initSandbox()
 	if m.pg != nil {
 		// Fill the tool cache for any enabled MCP (notably browser MCP) AFTER
@@ -359,6 +366,7 @@ func (s *Server) Close() {
 		}
 	}
 }
+
 // Restored deadline and worker loops must inherit the same context as new tasks,
 // including the side-question checkpoint publisher installed during startup.
 func (s *Server) restoreTaskRuntimes() {
@@ -388,6 +396,7 @@ func (s *Server) restoreTaskRuntimes() {
 	for _, t := range m.List() {
 		lifecycle := t.lifecycleSnapshot()
 		if !lifecycle.Queued && !lifecycle.Paused && !isTerminalStatus(lifecycle.Status) {
+			s.bootstrapAssurance(s.ctx, t)
 			s.engine.Run(s.ctx, t)
 		}
 	}
@@ -900,6 +909,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/task-archives/delete/batch", s.deleteTaskArchivesBatch)
 	mux.HandleFunc("GET /api/tasks/{id}/coverage", s.taskCoverage)
 	mux.HandleFunc("GET /api/tasks/{id}/coverage-graph", s.taskCoverageGraph)
+	s.registerAssuranceRoutes(mux)
 	// Asset relationships are read directly from the asset store. This action
 	// only runs the topology explanation and produces the asset/network reports.
 	mux.HandleFunc("POST /api/tasks/{id}/topology-mapping", s.taskAssetMapping)
@@ -1255,6 +1265,7 @@ func (s *Server) Handler() http.Handler {
 	top.Handle("/", s.requireBasicAuth(root))
 	return s.blockSandboxAdminAccess(top)
 }
+
 // --- handlers ---
 
 // health requires the optional Basic Auth gate but no admin JWT, and exposes no application fingerprints.
@@ -2071,7 +2082,7 @@ type createTaskReq struct {
 	WorkerCount          int              `json:"worker_count,omitempty"`     // 本任务 Worker 数;0/省略=用全局默认;上限50
 	// InterceptRules 任务级资产拦截/允许规则(创建时录入,存 task_intercept_rules,不进全局表)。
 	InterceptRules []taskInterceptRuleReq `json:"intercept_rules,omitempty"`
-	ProxyRoute *ProxyRouteInput `json:"proxy_route,omitempty"` // 任务容器出口代理配置(inherit/direct/pool/proxy)
+	ProxyRoute     *ProxyRouteInput       `json:"proxy_route,omitempty"` // 任务容器出口代理配置(inherit/direct/pool/proxy)
 }
 
 // taskCreateError is a rejected task creation: an HTTP-style status plus a
@@ -3201,6 +3212,11 @@ func (s *Server) patchFinding(w http.ResponseWriter, r *http.Request) {
 	if cid > 0 {
 		dto.CaseID = i64s(cid)
 	}
+	if body.Status != nil || body.Severity != nil || body.VulnClass != nil || body.Evidence != nil {
+		// Evidence/conclusion/grade changed: recompute acceptance criteria that
+		// depended on this finding and reopen a previously closed gate if needed.
+		s.invalidateFindingChange(r.Context(), id)
+	}
 	writeJSON(w, 200, dto)
 }
 
@@ -3212,6 +3228,8 @@ func (s *Server) deleteFinding(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "bad finding id")
 		return
 	}
+	taskID, nodeID, _ := s.findingTaskAndNode(r.Context(), id)
+	snapshots := s.findingSnapshotIDs(r.Context(), id)
 	n, err := s.m.pg.DeleteFinding(id)
 	if err != nil {
 		writeErr(w, 500, err.Error())
@@ -3220,6 +3238,9 @@ func (s *Server) deleteFinding(w http.ResponseWriter, r *http.Request) {
 	if n == 0 {
 		writeErr(w, 404, "finding not found")
 		return
+	}
+	if taskID > 0 {
+		s.invalidateEvidenceForFindingWithTask(context.WithoutCancel(r.Context()), taskID, id, nodeID, snapshots)
 	}
 	writeJSON(w, 200, map[string]any{"deleted": true, "id": id})
 }
@@ -3329,6 +3350,36 @@ func (s *Server) deleteFindings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Capture task/node/traffic references before deletion so criteria that cited
+	// these findings can be recomputed and reopened afterwards.
+	type deletedEvidence struct {
+		taskID, findingID, nodeID int64
+		snapshots                 []string
+	}
+	var preDelete []deletedEvidence
+	var affected []*db.DBFinding
+	var lerr error
+	switch {
+	case len(ids) > 0:
+		affected, lerr = s.m.pg.ListFindingsForExport(db.FindingFilter{}, ids)
+	case scope == "filtered":
+		affected, lerr = s.m.pg.ListFindingsForExport(filter, nil)
+	default:
+		affected, lerr = s.m.pg.ListFindingsForExport(db.FindingFilter{}, nil)
+	}
+	if lerr == nil {
+		for _, f := range affected {
+			if f == nil || f.TaskID == nil {
+				continue
+			}
+			e := deletedEvidence{taskID: *f.TaskID, findingID: f.ID}
+			if f.NodeID != nil {
+				e.nodeID = *f.NodeID
+			}
+			e.snapshots = s.findingSnapshotIDs(r.Context(), f.ID)
+			preDelete = append(preDelete, e)
+		}
+	}
 	n, err := s.m.pg.DeleteFindings(r.Context(), filter, ids)
 	if err != nil {
 		if errors.Is(err, db.ErrTaskArchiveState) {
@@ -3337,6 +3388,9 @@ func (s *Server) deleteFindings(w http.ResponseWriter, r *http.Request) {
 		}
 		writeErr(w, 500, err.Error())
 		return
+	}
+	for _, e := range preDelete {
+		s.invalidateEvidenceForFindingWithTask(context.WithoutCancel(r.Context()), e.taskID, e.findingID, e.nodeID, e.snapshots)
 	}
 	writeJSON(w, 200, map[string]any{"deleted": n})
 }
@@ -4127,14 +4181,14 @@ func (s *Server) getTraffic(w http.ResponseWriter, r *http.Request) {
 		count = matched
 	}
 	writeJSON(w, 200, map[string]any{
-		"enabled":   s.m.TrafficEnabled(), // reflect the capture toggle
+		"enabled":             s.m.TrafficEnabled(), // reflect the capture toggle
 		"store_error_traffic": s.storeErrorTrafficEnabled(),
-		"proxy":     s.m.ProxyAddr(),
-		"count":     count,   // total recorded (unfiltered)
-		"total":     matched, // rows matching the current filter (for pagination)
-		"page":      page,
-		"size":      size,
-		"exchanges": trafficDTOs(ex),
+		"proxy":               s.m.ProxyAddr(),
+		"count":               count,   // total recorded (unfiltered)
+		"total":               matched, // rows matching the current filter (for pagination)
+		"page":                page,
+		"size":                size,
+		"exchanges":           trafficDTOs(ex),
 	})
 }
 

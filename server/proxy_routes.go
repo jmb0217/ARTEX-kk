@@ -47,12 +47,12 @@ type GatewaySettings struct {
 }
 
 type proxyRouteRuntime struct {
-	mu          sync.RWMutex
-	routes      map[string]ContainerProxyRoute // key: "scope:owner_id"
-	gwSettings  GatewaySettings
-	gwID        string
-	gwLastSeen  time.Time
-	embeddedGW  *traffic.TransparentGateway
+	mu         sync.RWMutex
+	routes     map[string]ContainerProxyRoute // key: "scope:owner_id"
+	gwSettings GatewaySettings
+	gwID       string
+	gwLastSeen time.Time
+	embeddedGW *traffic.TransparentGateway
 }
 
 func (s *Server) ensureRouteRuntime() *proxyRouteRuntime {
@@ -550,12 +550,12 @@ func (s *Server) getProxyRoutes(w http.ResponseWriter, r *http.Request) {
 		"routes":       routesList,
 		"containers":   items,
 		"gateway": map[string]any{
-			"connected":    connected,
-			"embedded":     embedded,
-			"gateway_id":   gwID,
-			"last_seen":    lastSeenStr,
-			"udp_policy":   traffic.NormalizeUDPPolicy(gs.UDPPolicy),
-			"dns_upstream": gs.DNSUpstream,
+			"connected":           connected,
+			"embedded":            embedded,
+			"gateway_id":          gwID,
+			"last_seen":           lastSeenStr,
+			"udp_policy":          traffic.NormalizeUDPPolicy(gs.UDPPolicy),
+			"dns_upstream":        gs.DNSUpstream,
 			"store_error_traffic": gs.StoreErrorTraffic,
 		},
 	})

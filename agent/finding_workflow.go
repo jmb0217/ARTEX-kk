@@ -70,7 +70,10 @@ func findingWorkflowTools(agentKey string, tools []actool.CoreTool) ([]actool.Co
 			guidance += "\n平台对话没有任务上下文时，不直接调用 report_finding；通过 add_task_hint 向已有对应任务交接，由任务 Agent 登记，并用 list_task_findings 核对结果。"
 		}
 		if has["prove_goal"] || has["goal_met"] {
-			guidance += "\n判定目标完成前，先完成本次已有证据的上报/交接。不要在证据交接尚未完成时仅因文字漏洞已登记就结束任务、取消 Worker；无包不要求等待或强行抓包。"
+			guidance += "\n判定目标完成/结项前，先完成本次已有证据的上报/交接，并确保验收账本中必需项都已通过 submit_criterion_result 提交并经服务端独立验证；任务完成由服务端关闭门禁裁决，prove_goal 只记录目标关联、goal_met 不会绕过门禁。不要在证据交接尚未完成时仅因文字漏洞已登记就结束任务、取消 Worker；无包不要求等待或强行抓包。"
+		}
+		if has["submit_criterion_result"] {
+			guidance += "\n**验收账本提交**：带 criterion_id 的意图结束时必须调用 submit_criterion_result；confirmed 引用真实的 node/finding/traffic 证据，negative 必须给出 tested_surfaces、untested_boundary、reason 与证据，na/blocked/needs_human 必须说明理由。提交后等待独立验证，不要把自评当最终结论，也不要重复提交同一提案。"
 		}
 	}
 	if has["update_finding_report"] && has["bind_finding_traffic"] && has["get_finding_traffic"] {

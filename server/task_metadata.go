@@ -16,7 +16,7 @@ const (
 	maxTaskMetadataRequestSize = 16 << 10
 )
 
-// sectsyncUserIDRe 校验 SECTS 工号形态：纯数字（如 23001056）。
+// sectsyncUserIDRe 校验 SECTS 工号形态：纯数字（如 10001001）。
 var sectsyncUserIDRe = regexp.MustCompile(`^[0-9]+$`)
 
 // updateTaskMetadata updates editable metadata and live task policies.
@@ -78,7 +78,7 @@ func (s *Server) updateTaskMetadata(w http.ResponseWriter, r *http.Request) {
 		uid := strings.TrimSpace(*request.SectsyncUserID)
 		// 工号会进 SECTS 的 userId 查询参数，限制为数字+常见工号形态，防注入怪异字符。
 		if uid != "" && (len(uid) > 32 || !sectsyncUserIDRe.MatchString(uid)) {
-			writeErr(w, http.StatusBadRequest, "工号格式无效（应为数字工号，如 23001056）")
+			writeErr(w, http.StatusBadRequest, "工号格式无效（应为数字工号，如 10001001）")
 			return
 		}
 		request.SectsyncUserID = &uid
