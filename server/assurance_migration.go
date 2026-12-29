@@ -140,4 +140,9 @@ func (s *Server) migrateUnlimitedRunBudgets() {
 	if n, _ := res.RowsAffected(); n > 0 {
 		log.Printf("[prompts] cleared legacy run_seconds defaults on %d agent(s) (now unlimited)", n)
 	}
+	// seedPrompts() loads every built-in agent before this migration runs. The
+	// raw UPDATE above bypasses SetAgentRunSeconds, so without this invalidation
+	// the in-memory cache keeps the old 600/1200s budget and chat runs still
+	// settle at the legacy limit even though the database says 0.
+	s.m.pg.InvalidateAgentCache()
 }

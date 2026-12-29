@@ -538,6 +538,14 @@ func (d *DB) invalidateAgentCache(key string) {
 	d.agentCacheMu.Unlock()
 }
 
+// InvalidateAgentCache drops all cached agent rows. Startup migrations that
+// update agents with raw SQL must call this; otherwise a row read by seedPrompts
+// before the migration keeps its old settings (e.g. legacy run_seconds) in
+// memory for the lifetime of the process.
+func (d *DB) InvalidateAgentCache() {
+	d.invalidateAgentCache("")
+}
+
 func (d *DB) GetAgentByKey(key string) (*Agent, error) {
 	d.agentCacheMu.RLock()
 	if d.agentCache != nil {
