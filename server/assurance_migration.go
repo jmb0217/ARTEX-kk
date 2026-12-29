@@ -65,3 +65,79 @@ func (s *Server) migrateAssuranceMechanism() {
 		}
 	}
 }
+
+// migratePromptTemplatesV2 refreshes built-in prompts and goal-related tool
+// descriptions after the prompt-template optimization pass. Existing databases
+// keep every prior version in agent_prompts history; this appends the current
+// code default and switches to it once (same pattern as migrateAssuranceMechanism).
+func (s *Server) migratePromptTemplatesV2() {
+	if s == nil || s.m == nil || s.m.pg == nil {
+		return
+	}
+	const flag = "prompt_templates_v2"
+	if v, _, _ := s.m.pg.GetSetting(flag); v == "true" {
+		return
+	}
+	defer func() { _ = s.m.pg.SetSetting(flag, "true") }()
+
+	seeds := agent.BuiltinPromptSeeds()
+	for _, key := range []string{"goals", "planner", "worker", "mainagent", "modeler", "coverage_critic", "chain_hunter", "verifier"} {
+		tmpl := seeds[key]
+		if tmpl == "" {
+			continue
+		}
+		a, err := s.m.pg.GetAgentByKey(key)
+		if err != nil || a == nil {
+			continue
+		}
+		if cur, err := s.m.pg.CurrentPrompt(a.ID); err == nil && cur == tmpl {
+			continue
+		}
+		if _, err := s.m.pg.ResetPromptToDefault(a.ID, tmpl); err != nil {
+			log.Printf("[prompts] refresh %s prompt v2: %v", key, err)
+			continue
+		}
+		log.Printf("[prompts] %s prompt reset to optimized default (old version kept in history)", key)
+	}
+
+	byKey := map[string]agent.ToolSeed{}
+	for _, seed := range agent.BuiltinToolSeeds() {
+		byKey[seed.Key] = seed
+	}
+	for _, key := range []string{"set_goals", "list_goals", "add_intent"} {
+		seed, ok := byKey[key]
+		if !ok {
+			continue
+		}
+		schema, err := json.Marshal(seed.Schema)
+		if err != nil {
+			continue
+		}
+		if err := s.m.pg.RefreshToolDefaults(seed.Key, seed.Desc, schema); err != nil {
+			log.Printf("[prompts] refresh tool %s v2: %v", key, err)
+		}
+	}
+}
+
+// migrateUnlimitedRunBudgets removes the legacy per-run wall-clock defaults
+// (600/1200 seconds) so Agent runs are unlimited unless the operator explicitly
+// configures a limit. Task-level timeout_seconds already defaults to 0 (unlimited).
+// One-time and guarded; values other than the legacy defaults are preserved.
+func (s *Server) migrateUnlimitedRunBudgets() {
+	if s == nil || s.m == nil || s.m.pg == nil {
+		return
+	}
+	const flag = "unlimited_agent_run_seconds_v1"
+	if v, _, _ := s.m.pg.GetSetting(flag); v == "true" {
+		return
+	}
+	defer func() { _ = s.m.pg.SetSetting(flag, "true") }()
+	res, err := s.m.pg.Exec(`UPDATE agents SET run_seconds=0, updated_at=now() WHERE run_seconds IN (600,1200)`)
+	if err != nil {
+		log.Printf("[prompts] clear legacy agent run_seconds defaults: %v", err)
+		return
+	}
+	if n, _ := res.RowsAffected(); n > 0 {
+		log.Printf("[prompts] cleared legacy run_seconds defaults on %d agent(s) (now unlimited)", n)
+	}
+}

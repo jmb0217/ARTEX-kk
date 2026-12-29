@@ -97,10 +97,27 @@ func TestAssurancePromptSeedsContainGateContract(t *testing.T) {
 	if !strings.Contains(seeds["planner"], "关闭门禁") || !strings.Contains(seeds["planner"], "criterion_id") {
 		t.Fatalf("planner prompt missing gate/criterion contract")
 	}
-	if !strings.Contains(seeds["worker"], "submit_criterion_result") {
-		t.Fatalf("worker prompt missing criterion submission contract")
+	if !strings.Contains(seeds["worker"], "submit_criterion_result") || !strings.Contains(seeds["worker"], "list_criteria") {
+		t.Fatalf("worker prompt missing criterion submission/read contract")
 	}
 	if !strings.Contains(seeds["goals"], "复合目标") {
 		t.Fatalf("goals prompt missing composite-goal decomposition guidance")
+	}
+	if strings.Contains(seeds["planner"], "prove_goal 标记 met") || strings.Contains(seeds["planner"], "prove_goal 逐个标记") {
+		t.Fatalf("planner prompt still claims prove_goal marks goals met")
+	}
+	if !strings.Contains(seeds["modeler"], "coverage|hypothesis|goal|negative_boundary") {
+		t.Fatalf("modeler prompt schema missing criterion kind contract")
+	}
+	if strings.Contains(seeds["modeler"], "constraint 之一") {
+		t.Fatalf("modeler prompt must not ask for constraint criteria")
+	}
+	for _, seed := range agent.BuiltinToolSeeds() {
+		if seed.Key == "set_goals" && strings.Contains(seed.Desc, "系统判定标记 met") {
+			t.Fatalf("set_goals description still says the system marks met")
+		}
+	}
+	if strings.Contains(agent.TaskTimeoutWrapupDefault("planner"), "prove_goal 标记 met") {
+		t.Fatalf("planner timeout wrapup still claims prove_goal marks goals met")
 	}
 }

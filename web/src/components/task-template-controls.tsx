@@ -290,9 +290,12 @@ function TaskTemplateManager({
                     id="task-template-description"
                     className="min-h-28"
                     value={draft.description}
-                    placeholder={translate("taskUI.targetContext")}
+                    placeholder={translate("taskUI.descriptionExample")}
                     onChange={(event) => updateDraft("description", event.target.value)}
                   />
+                  <FieldDescription className="text-xs leading-relaxed">
+                    {translate("taskUI.descriptionHelp")}
+                  </FieldDescription>
                 </Field>
                 <Field>
                   <FieldLabel htmlFor="task-template-goal">{translate("taskUI.goal")}</FieldLabel>
@@ -300,9 +303,12 @@ function TaskTemplateManager({
                     id="task-template-goal"
                     className="min-h-28"
                     value={draft.goal}
-                    placeholder={translate("taskUI.goalPlaceholder")}
+                    placeholder={translate("taskUI.goalExample")}
                     onChange={(event) => updateDraft("goal", event.target.value)}
                   />
+                  <FieldDescription className="text-xs leading-relaxed">
+                    {translate("taskUI.goalHelp")}
+                  </FieldDescription>
                 </Field>
                 <Field>
                   <FieldLabel htmlFor="task-template-remark">{translate("taskUI.remarkOptional")}</FieldLabel>

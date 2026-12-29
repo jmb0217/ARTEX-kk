@@ -528,12 +528,13 @@ func (s *Server) toolAddHint() actool.CoreTool {
 func (s *Server) toolSetTaskGoals() actool.CoreTool {
 	return wrTool("set_task_goals",
 		"给指定任务新增探索目标(goal)，写入任务图并自动把已完成/暂停的任务拉回运行态继续规划执行（保留已有图谱与发现，无需另起新任务）。\n"+
-			"★优先批量：多个目标放进 goals 数组一次提交（返回 ids 与之等长同序，失败项 id=0，详情见 errors）；单条则省略 goals 直接给顶层 text。",
+			"★优先批量：多个目标放进 goals 数组一次提交（返回 ids 与之等长同序，失败项 id=0，详情见 errors）；单条则省略 goals 直接给顶层 text。\n"+
+			"本工具只新增目标，不标记完成；完成由服务端验收/覆盖门禁裁决。vulnclass 仅在用户明确点名漏洞类别时填，不要替用户列举。",
 		objSchema(map[string]any{
 			"task_id":   strParam("任务 id"),
-			"goals":     map[string]any{"type": "array", "description": "【优先用这个】要新增的目标数组，按顺序处理。每个元素：text（必填，一个独立可验证的最终目标）+ vulnclass（可选）。", "items": objSchema(map[string]any{"text": strParam("一个独立可验证的最终目标"), "vulnclass": strParam("可选：对应漏洞类，如 SQLi/IDOR")}, "text")},
+			"goals":     map[string]any{"type": "array", "description": "【优先用这个】要新增的目标数组，按顺序处理。每个元素：text（必填，一个独立可验证的最终目标）+ vulnclass（可选，仅用户明确点名时填）。", "items": objSchema(map[string]any{"text": strParam("一个独立可验证的最终目标"), "vulnclass": strParam("可选：仅用户明确点名时填写漏洞类别")}, "text")},
 			"text":      strParam("[单条] 一个独立可验证的最终目标"),
-			"vulnclass": strParam("[单条] 对应漏洞类(若明确)，如 SQLi/IDOR；业务逻辑目标可留空"),
+			"vulnclass": strParam("[单条] 仅当用户明确点名时填写漏洞类别；不要自行列举，业务逻辑/结果型目标留空"),
 		}, "task_id"),
 		func(ctx context.Context, in json.RawMessage) (actool.Result, error) {
 			return s.delegateToTask(ctx, in, (*agent.ToolSet).SetGoalsTool)
@@ -725,7 +726,9 @@ func (s *Server) seedOrchestrationTools() {
 	s.seedFindingTrafficTools() // 增加可选证据参数及只读证据工具，保留用户配置
 	s.seedFindingWorkflowTools()
 	s.seedFindingCaseTools()
-	s.migrateAssuranceMechanism() // 验收门禁：提示词/工具语义升级（一次性）
+	s.migrateAssuranceMechanism()  // 验收门禁：提示词/工具语义升级（一次性）
+	s.migratePromptTemplatesV2()   // 提示词模板优化：刷新内置提示词与目标/意图工具描述（一次性）
+	s.migrateUnlimitedRunBudgets() // 取消旧版 Agent 单次运行 600/1200 秒默认预算（一次性）
 	// 注：pentest 的默认工具绑定无需迁移——BuiltinToolSeeds 在全新初始化时就把
 	// list_assets/insert_assets/report_finding/list_findings/list_companies 连同
 	// pentest 一起 seed 好了（项目尚无旧库，不做迁移）。

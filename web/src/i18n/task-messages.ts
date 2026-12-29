@@ -392,8 +392,12 @@ export const taskMessages = {
     "Start immediately after creation; otherwise wait for the first scheduled window",
   ],
   "taskUI.descriptionExample": [
-    "测试对象与背景，例如：测试 example.com 这个站点",
-    "Test target and context, for example: Assess example.com",
+    "测试对象、授权范围与限制，例如：对 https://example.com 及其子域做黑盒测试；范围仅限该域名；禁止删除数据、改配置、停服务与 DoS；报告附 curl 复测命令和请求/响应包。",
+    "Target, authorized scope and limits, for example: Black-box assessment of https://example.com and its subdomains; that domain only; no data deletion, config changes, service shutdown or DoS; include curl repro commands and request/response evidence in the report.",
+  ],
+  "taskUI.descriptionHelp": [
+    "写清测试对象（URL / 域名 / IP / API）、授权范围与排除项、已知背景或测试账号，以及允许/禁止的操作。报告要求（复测命令、请求包/响应包等）也写在这里。不要列举具体漏洞类型，系统会结合资产和攻击面自动生成应测项。",
+    "Describe the target (URL / domain / IP / API), authorized scope and exclusions, known context or test accounts, and allowed/forbidden operations. Put reporting requirements (repro commands, request/response evidence) here too. Do not list vulnerability classes; the system derives coverage items from assets and attack surface.",
   ],
   "taskUI.upload": ["上传文件", "Upload files"],
   "taskUI.uploadHelp": [
@@ -401,8 +405,12 @@ export const taskMessages = {
     "Select multiple files. Their absolute paths are appended to the description so the Worker can open them with Read/Bash.",
   ],
   "taskUI.goalExample": [
-    "要达成什么，例如：拿下后台管理权限、获取服务器权限",
-    "Desired outcome, for example: Assess access to the admin panel or server",
+    "最终要验证的结果，例如：验证能否未授权访问管理后台并读取指定数据；若可能，取得服务器权限。不要列举漏洞类型。",
+    "Verifiable end results, for example: Verify whether the admin panel can be accessed without authorization to read specified data; if possible, gain server access. Do not list vulnerability classes.",
+  ],
+  "taskUI.goalHelp": [
+    "写最终可验证的结果（例如是否可未授权访问敏感数据、是否可取得服务器权限）。复合目标可分行写多个结果，系统会拆分并对照验收；不要写扫描/侦察步骤，也不要罗列 SQLi、SSRF 等漏洞清单。具体应测面由系统结合资产自动建模。",
+    "State verifiable end results (for example, whether sensitive data is accessible without authorization, or whether server access is achievable). Write composite goals as separate outcomes; the system decomposes and verifies them. Do not write scan/recon steps or enumerate vulnerability classes such as SQLi or SSRF; coverage is modeled from assets and attack surface.",
   ],
   "taskUI.shareGlobal": ["共享全局资产", "Share global assets"],
   "taskUI.shareGlobalHelp": [
@@ -646,15 +654,15 @@ export const taskMessages = {
   "taskUI.createTemplate": ["创建模板", "Create template"],
   "taskUI.templateManagement": ["任务模板管理", "Manage task templates"],
   "taskUI.templateManagementHelp": [
-    "模板保存描述、目标、备注、Worker 数量、分类与任务级拦截/允许规则；修改不会影响已经创建的任务。",
-    "Templates save descriptions, goals, notes, Worker counts, categories and task block/allow rules. Editing a template does not affect existing tasks.",
+    "模板只是新建任务时的表单预设，保存描述、目标、备注、Worker 数量、分类与任务级拦截/允许规则；修改不会影响已经创建的任务。目标写最终可验证结果，不要写漏洞类型清单——应测项由系统结合资产和攻击面自动建模。",
+    "Templates are presets for new tasks; they store descriptions, goals, notes, Worker counts, categories and task block/allow rules. Editing a template does not affect existing tasks. Goals should state verifiable outcomes rather than a vulnerability checklist; the system models coverage from assets and attack surface.",
   ],
   "taskUI.newTemplate": ["新建模板", "New template"],
   "taskUI.noTemplates": ["暂无模板", "No templates yet"],
   "taskUI.templateName": ["模板名称", "Template name"],
-  "taskUI.templateExample": ["例如：外部 Web 渗透", "For example: External web assessment"],
-  "taskUI.targetContext": ["测试对象与背景", "Test target and context"],
-  "taskUI.goalPlaceholder": ["任务需要达成的目标", "The goal this task should achieve"],
+  "taskUI.templateExample": ["例如：外部 Web 安全评估", "For example: External web assessment"],
+  "taskUI.targetContext": ["测试对象、授权范围与背景", "Target, scope and context"],
+  "taskUI.goalPlaceholder": ["最终可验证的结果（不列举漏洞类型）", "Verifiable end results (do not list vulnerability classes)"],
   "taskUI.templateNotesPlaceholder": [
     "预设备注，应用模板时写入新任务",
     "Notes to copy into new tasks when applying this template",

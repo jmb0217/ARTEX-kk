@@ -1213,7 +1213,7 @@ func (t *ToolSet) addIntent() actool.CoreTool {
 			"asset_ids":    map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "本方向要测试/攻击的【目标资产 id】（**尽量传**，0/1/多个；是 list_assets 返回的资产 id，不是探索节点 id）：这条探索方向针对哪些资产（站点/接口/参数/主机等）。只要方向围绕某些具体资产就务必传上——它是「这条探索打哪些目标」的结构化标记，用于覆盖去重、把意图连入资产链路。仅当纯全局侦察、确实没有具体目标资产时才留空。"},
 			"parent_ids":   map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "上游锚点 id（可选，0/1/多个）：本方向由哪些【已确认的事实(fact)/发现(finding)】综合得出。**只能填已存在的 fact/finding 节点 id,不能填意图/目标/提示**——意图必须锚在已确认知识上,发现驱动而非凭空规划。多个事实共同产生一个新意图就传多个;顶层全新侦察方向请留空（会自动挂到任务起点 origin fact）。"},
 			"priority":     intp("优先级 0-10，默认5"),
-			"criterion_id": idp("可选：本意图对应的验收项 ID（来自 graph_overview.acceptance_criteria / list_criteria）。填写后系统会跟踪该验收项的测试次数，并提示 worker 按 test_guidance 执行并提交验收结论。intents 数组元素也可带 criterion_id。"),
+			"criterion_id": idp("可选：本意图对应的验收项 ID（来自 graph_overview.acceptance_criteria / list_criteria）。填写后系统会跟踪该验收项的测试次数，并提示 worker 按 test_guidance 执行并提交验收结论。先检查是否已有 open/running 意图覆盖该项（服务端也可能已自动补建），不要重复派义；intents 数组元素也可带 criterion_id。"),
 		}),
 		func(_ context.Context, in json.RawMessage) (actool.Result, error) {
 			var a struct {
@@ -1263,7 +1263,7 @@ func (t *ToolSet) addIntent() actool.CoreTool {
 }
 
 func (t *ToolSet) listGoals() actool.CoreTool {
-	return t.readExpTool("list_goals", "列出本任务的目标节点及其状态（open/met），用于判断是否达成。",
+	return t.readExpTool("list_goals", "列出本任务的目标节点及其状态（open/met）。met 仅由服务端关闭门禁在全部必需验收项独立验证通过后设置，不能靠自评标记。",
 		obj(map[string]any{}),
 		func(context.Context, json.RawMessage) (actool.Result, error) {
 			g, _ := t.ts.ListByKind(db.KindGoal, 100)
@@ -1795,11 +1795,12 @@ func (t *ToolSet) setGoals() actool.CoreTool {
 	return writeTool("set_goals",
 		"给【本任务】新增探索目标(goal)。目标=最终可交付/可核验的结果,不是攻击步骤或侦察动作。\n"+
 			"★优先批量:多个目标放进 goals 数组一次提交,返回 ids 与之等长同序(失败项 id=0,详情见 errors)。单条则省略 goals 直接给顶层 text。\n"+
-			"vulnclass 可选:对应漏洞类(如 SQLi/IDOR),业务逻辑类目标留空。目标是否达成由系统判定标记 met,本工具只负责新增。",
+			"本工具只新增目标,不标记完成。目标是否达成由服务端关闭门禁根据验收/覆盖账本与独立验证结果裁决;prove_goal 只记录证据关联,goal_met 不会绕过门禁。\n"+
+			"vulnclass 仅在用户原文明确点名漏洞类别时才填,不要替用户列举或猜测类别;业务逻辑/结果型目标留空。",
 		obj(map[string]any{
-			"goals":     map[string]any{"type": "array", "description": "【优先用这个】要新增的目标数组,按顺序处理。每个元素:text(必填,一个独立可验证的最终目标)+ vulnclass(可选)。返回 ids 与本数组等长、同序。", "items": map[string]any{"type": "object"}},
+			"goals":     map[string]any{"type": "array", "description": "【优先用这个】要新增的目标数组,按顺序处理。每个元素:text(必填,一个独立可验证的最终目标)+ vulnclass(可选,仅用户明确点名时填)。返回 ids 与本数组等长、同序。", "items": map[string]any{"type": "object"}},
 			"text":      str("[单条] 一个独立可验证的最终目标"),
-			"vulnclass": str("[单条] 对应漏洞类(若明确),如 SQLi/IDOR;业务逻辑目标可留空"),
+			"vulnclass": str("[单条] 仅当用户明确点名时填写漏洞类别;不要自行列举,业务逻辑/结果型目标留空"),
 		}),
 		func(_ context.Context, in json.RawMessage) (actool.Result, error) {
 			if t.ts == nil {

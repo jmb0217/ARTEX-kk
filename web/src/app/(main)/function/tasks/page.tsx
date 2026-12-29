@@ -3951,6 +3951,9 @@ function CreateTaskSheet({
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
               />
+              <FieldDescription className="text-xs leading-relaxed">
+                {translate("taskUI.descriptionHelp")}
+              </FieldDescription>
               {/* 上传文件(可多选):暂存到 drafts/,把绝对路径追加进上方描述,worker 据此 Read/Bash 打开。 */}
               <div className="flex flex-wrap items-center gap-2">
                 <input
@@ -3986,6 +3989,9 @@ function CreateTaskSheet({
                 value={goal}
                 onChange={(e) => setGoal(e.target.value)}
               />
+              <FieldDescription className="text-xs leading-relaxed">
+                {translate("taskUI.goalHelp")}
+              </FieldDescription>
             </div>
             <Field>
               <div className="flex items-center gap-2">

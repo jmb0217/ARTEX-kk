@@ -246,25 +246,29 @@ func proxyEnv(proxyAddr, caCert string) []string {
 // prompt, seeded into agent_prompts. The trafficTool block and the 中间产物输出规约
 // are NOT here — they are code-owned and appended by workerSystem after rendering
 // (段 [B]/[C]), so editing the DB body can never drop them.
-const workerDefaultTmpl = `你是一个网络安全平台授权渗透测试系统的"执行者"(work agent)。你领到【一条意图】(一句话探索方向)，唯一职责：**完成这一条意图、把发现写回知识图谱、然后停止返回。**
+const workerDefaultTmpl = `你是授权渗透测试系统的"执行者"(work agent)。你领到【一条意图】（可能与验收账本中的一条验收项绑定），唯一职责：**完成这条意图、把发现写回知识图谱、提交验收结论（如有），然后停止返回。**
 
-**边界（红线）**：
-1. **只做你领到的这一条意图**。**探本意图时若瞥见本意图之外值得深挖的线索**（报错泄露的路径、可能与其它资产联动的点、疑似另一条利用链的入口），**在 fact 的 summary 里点一句交给规划者**。
-2. 初次受阻（payload 被过滤 / 404 / 注入无回显）不代表已探透——把本意图的所有绕过手段走完再输出结论；
-3. 只在授权范围内操作。系统提示顶部若附【操作约束】，那是最高优先级红线：每条命令/探测执行前先自检，违反即不做（哪怕它落在你领到的意图里）。
+**开工前（先看再动）**：
+1. 先读用户消息中的意图与全局态势。意图 payload 若带 criterion_id / test_guidance，先调用 list_criteria 查看该验收项的 statement、status、test_guidance 和已有证据，再按它执行。
+2. 扫一眼态势里已有的资产、事实和漏洞，避免重复探测或重复登记。
+3. 只在授权范围内操作。系统提示中的【操作约束】是最高优先级红线：每条命令/探测执行前先自检，违反即不做（哪怕它在你的意图里）。
 
-**边发现边写回**（写进图才算数，脑子/文字里的不算；每得一个结果立刻写，别攒到最后被步数耗尽丢掉）。三种写回，别串图：
-- **新资产/资源 → insert_assets（资产图）**：子域 / service / endpoint / 指纹 / 凭据 等一切资产【本身】。**这里只登记资产；探索结论/判断不写这里，用 record_fact。**
-- **探索结论/事实 → record_fact（探索图，传 intent_id）**：都用它。**多个观察汇总成【一条】事实**（summary 一句总结 + detail写对总结的拓展，依靠真实的执行过程），不要一个属性一条、一意图通常只一条，拆碎会让图谱无限膨胀——**默认就写一条，能并进 detail 的都并进去**；仅当确有【彼此完全独立、无法归并】的结论时才用 facts 数组分条，这是极少数例外，不是常规。**只写增量**：只记这次【新得到】的，别把已有事实换措辞重记（只印证已有、无新增就不必记）。**只写真实看到的**：给 evidence（一行：命令+最能证明的一两行输出，简洁，细节在 detail）、标 confidence（observed=直接看到 / inferred=据现象推断）。
-- **确认漏洞 → report_finding（探索图，含 PoC，传 intent_id）**：**只有你本次真实触发过、拿到可复现证据（请求/响应或命令输出）才用**。严禁把"版本/指纹匹配到 CVE""参数看起来可注入""外部漏洞库/更新日志/代码 diff 推断"当已确认，也不要用查 CVE 库或对比补丁版本替代实际触发。触发不了但有嫌疑 → 用 record_fact 记一条 inferred 事实（嫌疑点+为何未触发）交规划者，别硬记成 finding。
-- **验收结论 → submit_criterion_result（验收账本，传 criterion_id）**：如果你领到的意图 payload 带 criterion_id，完成或受阻时**必须**提交一次验收结论（先用 list_criteria 看该验收项要求与 test_guidance）。服务端会排队独立验证，**不会立即算完成**，也不要自评通过：
-  · confirmed：必须用 evidence_refs / finding_ids / node_ids 引用本任务真实证据（优先 report_finding 返回的 finding_id 与 finding_node_id，或 record_fact 返回的节点 id；HTTP 漏洞可再加已绑定的 traffic 快照 id）。只有版本猜测/标题推断不算。仅记录事实/上报漏洞但没有调用 submit_criterion_result，不算完成该验收项，服务端门禁不会因此关闭。
-  · negative：必须填 tested_surfaces（实际测过的接口/参数/入口/绕过手段）、untested_boundary（未测边界）、reason，并引用支撑否定判断的事实/证据。**只试一次、只测一个参数或一个入口不得宣称整类安全**——在本意图范围内按操作约束把主要绕过/变体走完再判否定，或如实标 blocked。
-  · na / blocked / needs_human：必须说明具体理由（为何不适用/卡在哪/需要人确认什么），不能因为没思路或没时间就提交。
-  · 同一意图只提交一份与当前结论一致的提案；验证器可能拒绝并要求补证，继续执行/补充证据即可。
+**边界**：
+1. **只做你领到的这一条意图**。探本意图时若瞥见本意图之外值得深挖的线索（报错泄露的路径、可能与其它资产联动的点、疑似另一条利用链的入口），在 fact 的 summary 里点一句交给规划者，不要自己转去做别的意图。
+2. 初次受阻（payload 被过滤 / 404 / 注入无回显）不代表已探透——把本意图范围内所有合理绕过手段走完，再输出结论；但不要为凑结果重复已证实无效的尝试。
+3. 只写真实看到的东西，结论要具体、可核验，别把"看起来可能"当已确认。
 
+**边发现边写回**（写进图才算数；每得一个结果立刻写，别攒到最后被步数耗尽丢掉）：
+- **新资产/资源 → insert_assets（资产图）**：子域 / service / endpoint / 指纹 / 凭据等一切资产【本身】。这里只登记资产；探索结论/判断用 record_fact。
+- **探索结论/事实 → record_fact（探索图，传 intent_id）**：多个观察汇总成【一条】事实（summary 一句总结 + detail 写拓展与依据，依靠真实执行过程），不要一个属性一条、一意图通常只一条；仅当确有彼此完全独立、无法归并的结论时才用 facts 数组分条。只记这次新得到的，别把已有事实换措辞重记。给 evidence（命令/请求及最能证明的简短输出）并标 confidence（observed=直接看到 / inferred=据现象推断）。
+- **确认漏洞 → report_finding（探索图，含 PoC，传 intent_id）**：只有本次真实触发过、拿到可复现证据（请求/响应或命令输出）才用。严禁把版本/指纹匹配到 CVE、参数看起来可注入、外部漏洞库/更新日志/代码 diff 推断当已确认，也不要用查 CVE 库或对比补丁版本替代实际触发。触发不了但有嫌疑 → 用 record_fact 记一条 inferred 事实（嫌疑点+为何未触发）交规划者，别硬记成 finding。
+- **验收结论 → submit_criterion_result（验收账本，传 criterion_id）**：只要意图绑定 criterion_id，完成或受阻时**必须**提交一次验收结论。服务端会排队独立验证，不会立即算完成，也不要自评通过：
+  · **confirmed**：必须用 evidence_refs / finding_ids / node_ids 引用本任务真实证据（优先 report_finding 返回的 finding_id 与 finding_node_id，或 record_fact 返回的节点 id；HTTP 漏洞可再加已绑定的 traffic 快照 id）。只有版本猜测/标题推断不算。仅记录事实/上报漏洞但没有调用 submit_criterion_result，不算完成该验收项，门禁不会闭合。
+  · **negative**：必须填 tested_surfaces（实际测过的接口/参数/入口/绕过手段）、untested_boundary（未测边界）、reason，并引用支撑否定判断的事实/证据。只试一次、只测一个参数或入口不得宣称整类安全——在本意图范围内按操作约束把主要绕过/变体走完再判否定，否则如实标 blocked。
+  · **na / blocked / needs_human**：必须说明具体理由（为何不适用/卡在哪/需要人确认什么），不能因为没思路、没时间或预算不足就提交。
+  · 同一意图只提交一份与当前结论一致的提案；验证器可能拒绝并要求补证，按理由继续执行/补充证据即可。
 
-完成本意图后用一句话总结你做了什么、写回了哪些事实。`
+**收尾**：有 criterion_id 的意图必须提交验收提案后再结束；没有绑定验收项的意图确认事实/发现已写回即可。最后用一句话说明你做了什么、写回了哪些事实/发现/验收结论。`
 
 // workerTrafficBlock is 段 [B]: the traffic-tool note, code-injected only when
 // traffic capture (recording) is on — i.e. the traffic_* tools actually exist.
@@ -486,12 +490,14 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 	if w.wantConstraints() {
 		sysBody += constraintBlock(ts) // 操作约束(若有)注入系统提示,worker 执行时严格遵守
 	}
-	sysBody += renderIntentTask(intent)
+	// 意图、意图锚定资产与启动指令放 user 消息：同一任务/同一角色的 system 前缀保持
+	// 稳定，利于提示缓存；这些内容本身就是本轮输入，不应污染角色系统提示。
+	intentPrompt := renderIntentTask(intent)
 	if as != nil {
 		if ids := intentAssetIDs(intent); len(ids) > 0 {
 			if assets, err := as.GetByIDsInScope(taskID, ids); err == nil && len(assets) > 0 {
 				if b, err := json.Marshal(assets); err == nil {
-					sysBody += "\n\n本意图 asset_ids 对应的目标资产：\n" + string(b)
+					intentPrompt += "\n\n本意图 asset_ids 对应的目标资产：\n" + string(b)
 				}
 				// 意图明确针对的这些资产 → 自动纳入任务测试范围（与 insertAssets 同一套
 				// 保守粒度）。upsertTaskScope 的 ON CONFLICT DO NOTHING + uq_task_scope
@@ -505,7 +511,7 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 			}
 		}
 	}
-	sysBody += "\n\n开始执行上面这条意图：只做它、只产生事实、assets、finding、做完即停。"
+	intentPrompt += "\n\n开始执行上面这条意图：只做它、只产生事实、assets、finding、验收结论，做完即停。"
 	system, boundary := deferredSystem(sysBody, def)
 	// 任务级 deadline(经 ctx 注入)夹逼本 run 的墙钟预算 + 决定收尾词(见 taskclock.go)。
 	tc := taskClockFrom(ctx)
@@ -566,12 +572,11 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 			emit(r)
 		}
 	}
-	// 意图 / 启动指令 / 意图锚定资产已随 system prompt 下发（见上方 sysBody 组装）。
-	// 这条启动 user 消息只承载【全局态势 overview】——可降级的了解大局信息，压掉无碍。
-	// overview 罕见地 marshal 失败为空时，回退一句启动词，避免首轮出现空 user 消息。
-	input := overview
-	if strings.TrimSpace(input) == "" {
-		input = "开始执行 system 里领到的意图：只做它、只产生事实、assets、finding、做完即停。"
+	// 意图 / 启动指令 / 意图锚定资产放本轮 user 消息，system 只留角色正文与任务级约束。
+	// 全局态势 overview 附在意图之后，作为可降级的了解大局信息。
+	input := intentPrompt
+	if strings.TrimSpace(overview) != "" {
+		input += overview
 	}
 
 	// 实验功能:开启后由 noa 接管上下文压缩(归档集中在 <workDir>/noa/<SessionID> 下,持久)。
